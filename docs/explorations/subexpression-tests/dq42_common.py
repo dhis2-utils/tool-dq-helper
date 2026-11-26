@@ -4,7 +4,7 @@ import requests
 
 BASE = "http://dhis2-agent-dq42:8080/api"
 S = requests.Session()
-S.auth = ("local_admin", "district")
+S.auth = ("admin", "district")
 
 
 def api(method, path, params=None, body=None):

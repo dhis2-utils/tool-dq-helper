@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- The app is now called **Data Quality Configuration Tool** in the DHIS2 app
+  menu (was "DQ Metrics Configuration Tool"). The app key is unchanged.
+- User documentation moved to `docs/user/`, following the
+  reference-tool-conventions layout, with new screenshots.
+- The end-to-end suite moved to `e2e/` and now follows the conventions'
+  `e2e/run.sh` contract (Python and Playwright).
+- CI and release workflows updated to the current reference-tool-conventions
+  templates.
+
 ## 1.0.1 — 2026-09-15
 
 ### Added

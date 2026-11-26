@@ -8,7 +8,7 @@ import sys
 import requests
 
 BASE = "http://dhis2-agent-subexpr:8080"
-AUTH = ("local_admin", "district")
+AUTH = ("admin", "district")
 
 S = requests.Session()
 S.auth = AUTH

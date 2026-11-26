@@ -6,6 +6,9 @@ on:
         branches:
             - main
 
+permissions:
+    contents: read
+
 jobs:
     verify:
         runs-on: ubuntu-latest
@@ -27,6 +30,7 @@ jobs:
             - name: Lint
               run: pnpm run lint
 
+            # Remove this step in JavaScript-only repos.
             - name: Typecheck
               run: pnpm exec tsc --noEmit
 
