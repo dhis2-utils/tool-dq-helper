@@ -1,6 +1,7 @@
 // Executes a previewed configuration: imports the metadata bundles,
 // adds the created objects to the app-managed groups, and records the
 // configuration in the dataStore.
+import i18n from '@dhis2/d2-i18n'
 import { D2Api, errorStatus } from './api'
 import {
     BaseConfig,
@@ -95,6 +96,9 @@ const saveToDataStore = async (
     return api.put<ImportReport>('dataStore/dqConfig', storeKey, store)
 }
 
+const stepLabel = (checkLabel: string, step: string): string =>
+    `${checkLabel} - ${step}`
+
 const rowFor = (
     label: string,
     report: ImportReport | undefined,
@@ -131,10 +135,16 @@ const importCheck = async (
             'metadata',
             checkImport.metadata
         )
-        results.push(rowFor(`${checkLabel} - Metadata import`, report))
+        results.push(
+            rowFor(stepLabel(checkLabel, i18n.t('Metadata import')), report)
+        )
     } catch (error) {
         results.push(
-            rowFor(`${checkLabel} - Metadata import`, undefined, error)
+            rowFor(
+                stepLabel(checkLabel, i18n.t('Metadata import')),
+                undefined,
+                error
+            )
         )
         // Metadata import failed — skip group/dataStore updates for this check
         return results
@@ -151,18 +161,30 @@ const importCheck = async (
                 groupId: step.groupId,
                 members: step.members,
             })
-            results.push(rowFor(`${checkLabel} - ${step.label}`, report))
+            results.push(rowFor(stepLabel(checkLabel, step.label), report))
         }
     } catch (error) {
-        results.push(rowFor(`${checkLabel} - Add to groups`, undefined, error))
+        results.push(
+            rowFor(
+                stepLabel(checkLabel, i18n.t('Add to groups')),
+                undefined,
+                error
+            )
+        )
     }
 
     try {
         const report = await saveToDataStore(api, storeKey, checkImport.config)
-        results.push(rowFor(`${checkLabel} - Save DQ helper config`, report))
+        results.push(
+            rowFor(stepLabel(checkLabel, i18n.t('Save configuration')), report)
+        )
     } catch (error) {
         results.push(
-            rowFor(`${checkLabel} - Save DQ helper config`, undefined, error)
+            rowFor(
+                stepLabel(checkLabel, i18n.t('Save configuration')),
+                undefined,
+                error
+            )
         )
     }
 
@@ -180,36 +202,36 @@ export const runImport = async (
     )
 
     const outlierResults = await importCheck(api, {
-        checkLabel: 'Outlier',
+        checkLabel: i18n.t('Outlier'),
         checkImport: pending.outlier,
         storeKey: 'outliers',
         addGroupSteps: [
             {
-                label: 'Add to data element group',
+                label: i18n.t('Add to data element group'),
                 groupKind: 'dataElementGroups',
                 groupId: baseConfig.dataElementGroup,
                 members: pending.outlier.metadata.dataElements || [],
             },
             {
-                label: 'Add to indicator group',
+                label: i18n.t('Add to indicator group'),
                 groupKind: 'indicatorGroups',
                 groupId: baseConfig.indicatorGroup,
                 members: pending.outlier.metadata.indicators || [],
             },
             {
-                label: 'Add to general predictor group',
+                label: i18n.t('Add to general predictor group'),
                 groupKind: 'predictorGroups',
                 groupId: baseConfig.predictorGroup,
                 members: pending.outlier.metadata.predictors || [],
             },
             {
-                label: 'Add to threshold predictor group',
+                label: i18n.t('Add to threshold predictor group'),
                 groupKind: 'predictorGroups',
                 groupId: baseConfig.predictorGroupThreshold,
                 members: outlierPredictors.threshold,
             },
             {
-                label: 'Add to analysis predictor group',
+                label: i18n.t('Add to analysis predictor group'),
                 groupKind: 'predictorGroups',
                 groupId: baseConfig.predictorGroupAnalysis,
                 members: outlierPredictors.analysis,
@@ -218,30 +240,30 @@ export const runImport = async (
     })
 
     const consistencyResults = await importCheck(api, {
-        checkLabel: 'Consistency',
+        checkLabel: i18n.t('Consistency'),
         checkImport: pending.consistency,
         storeKey: 'consistency',
         addGroupSteps: [
             {
-                label: 'Add to data element group',
+                label: i18n.t('Add to data element group'),
                 groupKind: 'dataElementGroups',
                 groupId: baseConfig.dataElementGroup,
                 members: pending.consistency.metadata.dataElements || [],
             },
             {
-                label: 'Add to indicator group',
+                label: i18n.t('Add to indicator group'),
                 groupKind: 'indicatorGroups',
                 groupId: baseConfig.indicatorGroup,
                 members: pending.consistency.metadata.indicators || [],
             },
             {
-                label: 'Add to general predictor group',
+                label: i18n.t('Add to general predictor group'),
                 groupKind: 'predictorGroups',
                 groupId: baseConfig.predictorGroup,
                 members: pending.consistency.metadata.predictors || [],
             },
             {
-                label: 'Add to consistency predictor group',
+                label: i18n.t('Add to consistency predictor group'),
                 groupKind: 'predictorGroups',
                 groupId: baseConfig.predictorGroupConsistency,
                 members: pending.consistency.metadata.predictors || [],
@@ -253,12 +275,12 @@ export const runImport = async (
     // "any value" approach) — but only indicators are added to groups,
     // matching the original tool's behaviour.
     const completenessResults = await importCheck(api, {
-        checkLabel: 'Completeness',
+        checkLabel: i18n.t('Completeness'),
         checkImport: pending.completeness,
         storeKey: 'completeness',
         addGroupSteps: [
             {
-                label: 'Add to indicator group',
+                label: i18n.t('Add to indicator group'),
                 groupKind: 'indicatorGroups',
                 groupId: baseConfig.indicatorGroup,
                 members: pending.completeness.metadata.indicators || [],

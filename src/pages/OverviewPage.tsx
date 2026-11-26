@@ -64,96 +64,108 @@ const ConfigDetails = ({
 }: {
     element: ConfiguredElement
     ouLevelNames: Record<string, string>
-}) => (
-    <details className={styles.details}>
-        <summary>{i18n.t('Show details')}</summary>
-        {CHECK_TYPES.filter((checkType) => element.configs[checkType]).map(
-            (checkType) => {
-                const config = element.configs[checkType] as PlaceholderConfig
-                const labelMap = labelMapsByCheck()[checkType]
-                const items = Object.keys(labelMap)
-                    .filter((placeholder) => config[placeholder])
-                    .map((placeholder) => ({
-                        type: labelMap[placeholder][0],
-                        label: labelMap[placeholder][1],
-                        id: config[placeholder] as string,
-                    }))
-                return (
-                    <div key={checkType} className={styles.configSection}>
-                        <h5>{checkTypeLabel(checkType)}</h5>
-                        <dl className={styles.settings}>
-                            <dt>{i18n.t('Data element ID')}</dt>
-                            <dd>
-                                <code>{element.id}</code>
-                            </dd>
-                            {config['§THRESHOLD_DESC§'] ? (
-                                <>
-                                    <dt>{i18n.t('Outlier threshold')}</dt>
-                                    <dd>{config['§THRESHOLD_DESC§']}</dd>
-                                </>
-                            ) : (
-                                config['§VAL_STDDEV§'] && (
+}) => {
+    const [open, setOpen] = useState(false)
+    return (
+        <details
+            className={styles.details}
+            onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
+            <summary>
+                {open ? i18n.t('Hide details') : i18n.t('Show details')}
+            </summary>
+            {CHECK_TYPES.filter((checkType) => element.configs[checkType]).map(
+                (checkType) => {
+                    const config = element.configs[
+                        checkType
+                    ] as PlaceholderConfig
+                    const labelMap = labelMapsByCheck()[checkType]
+                    const items = Object.keys(labelMap)
+                        .filter((placeholder) => config[placeholder])
+                        .map((placeholder) => ({
+                            type: labelMap[placeholder][0],
+                            label: labelMap[placeholder][1],
+                            id: config[placeholder] as string,
+                        }))
+                    return (
+                        <div key={checkType} className={styles.configSection}>
+                            <h5>{checkTypeLabel(checkType)}</h5>
+                            <dl className={styles.settings}>
+                                <dt>{i18n.t('Data element ID')}</dt>
+                                <dd>
+                                    <code>{element.id}</code>
+                                </dd>
+                                {config['§THRESHOLD_DESC§'] ? (
                                     <>
-                                        <dt>{i18n.t('Standard deviations')}</dt>
-                                        <dd>{config['§VAL_STDDEV§']}</dd>
+                                        <dt>{i18n.t('Outlier threshold')}</dt>
+                                        <dd>{config['§THRESHOLD_DESC§']}</dd>
                                     </>
-                                )
-                            )}
-                            {config['§OU_LEVEL§'] && (
-                                <>
-                                    <dt>{i18n.t('Org unit level')}</dt>
-                                    <dd>
-                                        {ouLevelNames[
-                                            config['§OU_LEVEL§'] as string
-                                        ] || config['§OU_LEVEL§']}
-                                    </dd>
-                                </>
-                            )}
-                            {config['§NAME_DS§'] && (
-                                <>
-                                    <dt>{i18n.t('Data set')}</dt>
-                                    <dd>{config['§NAME_DS§']}</dd>
-                                </>
-                            )}
-                        </dl>
-                        {items.length > 0 && (
-                            <DataTable className={styles.metadataTable}>
-                                <DataTableHead>
-                                    <DataTableRow>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('Type')}
-                                        </DataTableColumnHeader>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('Description')}
-                                        </DataTableColumnHeader>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('UID')}
-                                        </DataTableColumnHeader>
-                                    </DataTableRow>
-                                </DataTableHead>
-                                <DataTableBody>
-                                    {items.map((item) => (
-                                        <DataTableRow key={item.id}>
-                                            <DataTableCell>
-                                                {item.type}
-                                            </DataTableCell>
-                                            <DataTableCell>
-                                                {item.label}
-                                            </DataTableCell>
-                                            <DataTableCell>
-                                                <code>{item.id}</code>
-                                            </DataTableCell>
+                                ) : (
+                                    config['§VAL_STDDEV§'] && (
+                                        <>
+                                            <dt>
+                                                {i18n.t('Standard deviations')}
+                                            </dt>
+                                            <dd>{config['§VAL_STDDEV§']}</dd>
+                                        </>
+                                    )
+                                )}
+                                {config['§OU_LEVEL§'] && (
+                                    <>
+                                        <dt>{i18n.t('Org unit level')}</dt>
+                                        <dd>
+                                            {ouLevelNames[
+                                                config['§OU_LEVEL§'] as string
+                                            ] || config['§OU_LEVEL§']}
+                                        </dd>
+                                    </>
+                                )}
+                                {config['§NAME_DS§'] && (
+                                    <>
+                                        <dt>{i18n.t('Data set')}</dt>
+                                        <dd>{config['§NAME_DS§']}</dd>
+                                    </>
+                                )}
+                            </dl>
+                            {items.length > 0 && (
+                                <DataTable className={styles.metadataTable}>
+                                    <DataTableHead>
+                                        <DataTableRow>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('Type')}
+                                            </DataTableColumnHeader>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('Description')}
+                                            </DataTableColumnHeader>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('UID')}
+                                            </DataTableColumnHeader>
                                         </DataTableRow>
-                                    ))}
-                                </DataTableBody>
-                            </DataTable>
-                        )}
-                    </div>
-                )
-            }
-        )}
-    </details>
-)
+                                    </DataTableHead>
+                                    <DataTableBody>
+                                        {items.map((item) => (
+                                            <DataTableRow key={item.id}>
+                                                <DataTableCell>
+                                                    {item.type}
+                                                </DataTableCell>
+                                                <DataTableCell>
+                                                    {item.label}
+                                                </DataTableCell>
+                                                <DataTableCell>
+                                                    <code>{item.id}</code>
+                                                </DataTableCell>
+                                            </DataTableRow>
+                                        ))}
+                                    </DataTableBody>
+                                </DataTable>
+                            )}
+                        </div>
+                    )
+                }
+            )}
+        </details>
+    )
+}
 
 const EditThresholdForm = ({
     currentSD,
