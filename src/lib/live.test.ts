@@ -2,9 +2,9 @@
  * @jest-environment node
  *
  * Live end-to-end test of the app's domain layer against a real DHIS2
- * instance. Skipped unless LIVE_DHIS2 is set, e.g.:
+ * instance. Skipped unless LIVE_DHIS2 and LIVE_AUTH are set, e.g.:
  *
- *   LIVE_DHIS2=http://dhis2-agent-hybrid:8080 LIVE_AUTH=local_admin:district \
+ *   LIVE_DHIS2=http://localhost:8080 LIVE_AUTH=admin:district \
  *     pnpm run test -- --testPathPattern live
  *
  * Expects the fixture from docs/explorations/subexpression-tests/fixture.py
@@ -20,7 +20,7 @@ import { updateOutlierThreshold } from './threshold'
 import { BaseConfig, StoreEntry } from './types'
 
 const BASE = process.env.LIVE_DHIS2
-const maybe = BASE ? describe : describe.skip
+const maybe = BASE && process.env.LIVE_AUTH ? describe : describe.skip
 
 // jest's node environment has no global fetch — minimal replacement
 const httpRequest = (options: {
@@ -105,10 +105,7 @@ const FIXTURE = {
 
 maybe('live: hybrid configuration lifecycle', () => {
     jest.setTimeout(300_000)
-    const api = liveApi(
-        BASE as string,
-        process.env.LIVE_AUTH || 'local_admin:district'
-    )
+    const api = liveApi(BASE as string, process.env.LIVE_AUTH ?? '')
     let baseConfig: BaseConfig
 
     it('initialises groups and dataStore', async () => {
@@ -184,9 +181,9 @@ maybe('live: hybrid configuration lifecycle', () => {
                     headers: {
                         Authorization:
                             'Basic ' +
-                            Buffer.from(
-                                process.env.LIVE_AUTH || 'local_admin:district'
-                            ).toString('base64'),
+                            Buffer.from(process.env.LIVE_AUTH ?? '').toString(
+                                'base64'
+                            ),
                         'Content-Type': 'text/plain',
                     },
                     body: expression,

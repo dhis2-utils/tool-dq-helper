@@ -10,3 +10,7 @@ bin
 .superpowers/
 .DS_Store
 /.playwright-cli
+
+# e2e
+e2e-results/
+__pycache__/
