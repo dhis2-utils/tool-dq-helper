@@ -16,6 +16,7 @@ import {
     templateHybridCompleteness,
     templateHybridConsistency,
     templateHybridOutlier,
+    thresholdGenerator,
 } from './templates'
 import { updateObjects } from './threshold'
 import type {
@@ -100,6 +101,29 @@ const rewriteIndicators = async (
             indicator.numeratorDescription = fresh.numeratorDescription
             indicator.denominatorDescription = fresh.denominatorDescription
             indicator.description = fresh.description
+        },
+    })
+}
+
+/** The threshold generator of the current version (minimum samples). */
+const rewriteThresholdPredictor = async (
+    api: D2Api,
+    config: PlaceholderConfig,
+    fallback: PeriodProfile
+): Promise<void> => {
+    const method = config['§VAL_MODZ§'] ? 'modZ' : 'sd'
+    const k = (config['§VAL_MODZ§'] || config['§VAL_STDDEV§']) as string
+    const generator = thresholdGenerator(method, k, profileOf(config, fallback))
+    await updateObjects(api, {
+        endpoint: 'predictors',
+        ids: [config['§PD_THRESHOLD_V2§'] as string],
+        mutate: (predictor) => {
+            if (predictor.generator) {
+                predictor.generator.expression = generator.expression
+                    .split('§DE_SOURCE§')
+                    .join(config['§DE_SOURCE§'] as string)
+                predictor.generator.missingValueStrategy = generator.strategy
+            }
         },
     })
 }
@@ -208,6 +232,10 @@ export const updateExpressions = async (
         const indicators = await job.bundle()
         // oxlint-disable-next-line no-await-in-loop -- see above
         await rewriteIndicators(api, indicators)
+        if (job.located === outlier) {
+            // oxlint-disable-next-line no-await-in-loop -- see above
+            await rewriteThresholdPredictor(api, outlier.config, profile)
+        }
         const { config } = job.located
         for (const [key, value] of Object.entries(job.extra)) {
             if (!config[key]) {

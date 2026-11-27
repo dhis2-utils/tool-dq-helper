@@ -222,7 +222,11 @@ const configureOutlierMetadata = (
     ids: SystemIds
 ): Promise<CheckImport> => {
     const { inTypeId, inTypeNumberId, cocDefaultId } = ids
-    const generator = thresholdGenerator(inputs.outlierMethod, inputs.threshold)
+    const generator = thresholdGenerator(
+        inputs.outlierMethod,
+        inputs.threshold,
+        inputs.profile
+    )
     const methodValueKey =
         inputs.outlierMethod === 'modZ' ? '§VAL_MODZ§' : '§VAL_STDDEV§'
     const config: PlaceholderConfig = {

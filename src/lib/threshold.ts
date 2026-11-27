@@ -5,7 +5,7 @@
 // (single threshold predictor; modified-Z or mean + k SD).
 import type { D2Api } from './api'
 import { recordEdit } from './edits'
-import { thresholdGenerator } from './templates'
+import { MONTHLY, periodProfile, thresholdGenerator } from './templates'
 import type { MetadataObject, PlaceholderConfig, StoreEntry } from './types'
 
 /**
@@ -75,7 +75,9 @@ const updateThresholdV2 = async (
     const method = config['§VAL_MODZ§'] ? 'modZ' : 'sd'
     const valueKey = method === 'modZ' ? '§VAL_MODZ§' : '§VAL_STDDEV§'
     const oldDesc = config['§THRESHOLD_DESC§'] as string
-    const generator = thresholdGenerator(method, newK)
+    const profile =
+        periodProfile((config['§PERIOD_TYPE§'] as string) || '') || MONTHLY
+    const generator = thresholdGenerator(method, newK, profile)
     const expression = generator.expression
         .split('§DE_SOURCE§')
         .join(config['§DE_SOURCE§'] as string)

@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - **Quarterly data sets.** Threshold from the previous 8 quarters,
   consistency over the last 4 quarters. Monthly stays at 12 months for
   both.
+- **Minimum history for outlier thresholds:** a facility gets a threshold only
+  when 6 of the previous 12 months (4 of 8 quarters) have a value. Thresholds
+  from fewer months flagged many normal values.
+- User docs: hints for converting configurations from before 1.0 by hand.
 - **Update expressions** on the Configuration tab, for configurations
   created with 1.0.x. It rewrites the indicators in place; names and IDs
   stay the same.

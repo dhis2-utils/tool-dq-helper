@@ -344,6 +344,31 @@ describe('buildPendingImport', () => {
         expect(pending.outlier.config['§PERIOD_TYPE§']).toBe('Monthly')
     })
 
+    it('requires a minimum history before writing a threshold', async () => {
+        const monthly = await buildPendingImport(
+            makeApi().api,
+            baseRequest,
+            () => {}
+        )
+        const quarterly = await buildPendingImport(
+            withPeriodType('Quarterly').api,
+            baseRequest,
+            () => {}
+        )
+        const generator = (pending: typeof monthly): string =>
+            String(
+                (pending.outlier.metadata.predictors || [])[0].generator
+                    ?.expression
+            )
+        expect(
+            generator(monthly).startsWith(`if(count(#{${DE_ID}}) >= 6, avg(`)
+        ).toBe(true)
+        expect(
+            generator(quarterly).startsWith(`if(count(#{${DE_ID}}) >= 4, `)
+        ).toBe(true)
+        expect(generator(monthly).endsWith(', 0)')).toBe(true)
+    })
+
     it('refuses weekly data sets', async () => {
         const { api } = withPeriodType('WeeklyWednesday')
         await expect(

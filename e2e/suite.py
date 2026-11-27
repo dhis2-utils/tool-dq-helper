@@ -277,8 +277,15 @@ def check_period_windows(api, results, seeded, tag):
     predictors = api.get(
         "predictors",
         filter=f"name:like:DQ - {seeded['de_name']}",
-        fields="periodType,sequentialSampleCount",
+        fields="periodType,sequentialSampleCount,generator[expression]",
     )["predictors"]
+    minimum = 6 if seeded["period_type"] == "Monthly" else 4
+    gens = [p["generator"]["expression"] for p in predictors]
+    results.record(
+        f"{tag}threshold-minimum-history",
+        len(gens) == 1 and gens[0].startswith(f"if(count(#{{{seeded['de_id']}}}) >= {minimum}, "),
+        gens[0][:60] if gens else "no predictor",
+    )
     got = [(p["periodType"], p["sequentialSampleCount"]) for p in predictors]
     results.record(
         f"{tag}predictor-period-windows",

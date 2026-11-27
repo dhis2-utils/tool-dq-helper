@@ -67,6 +67,20 @@ const makeApi = (combo = 'default') => {
                     })),
                 }
             }
+            if (resource === 'predictors') {
+                return {
+                    predictors: [
+                        {
+                            id: 'ThrPd000001',
+                            name: 'DQ - Malaria cases outlier threshold (modified-Z 3.5)',
+                            generator: {
+                                expression: 'old',
+                                missingValueStrategy: 'NEVER_SKIP',
+                            },
+                        },
+                    ],
+                }
+            }
             if (resource.startsWith('indicators/')) {
                 return { lastUpdated: STAMP }
             }
@@ -92,9 +106,22 @@ const posted = (fake: ReturnType<typeof makeApi>) =>
         .find('post', 'metadata')
         .flatMap(
             (call) =>
-                (call.data as { indicators: Record<string, string>[] })
-                    .indicators
+                (call.data as { indicators?: Record<string, string>[] })
+                    .indicators || []
         )
+
+const postedPredictor = (fake: ReturnType<typeof makeApi>) =>
+    defined(
+        fake.find('post', 'metadata').flatMap(
+            (call) =>
+                (
+                    call.data as {
+                        predictors?: { generator: Record<string, string> }[]
+                    }
+                ).predictors || []
+        )[0],
+        'predictor POST'
+    )
 
 const stored = (
     fake: ReturnType<typeof makeApi>,
@@ -159,6 +186,20 @@ describe('updateExpressions', () => {
             expect(stored(fake, key).editedAt).toBe(STAMP)
         }
         expect(stored(fake, 'outliers')['§PERIOD§']).toBe('month')
+    })
+})
+
+describe('updateExpressions: threshold predictor', () => {
+    it('adds the minimum history of 6 months to the generator', async () => {
+        const fake = makeApi()
+        await updateExpressions(fake.api, DE)
+        const { generator } = postedPredictor(fake)
+        expect(
+            generator.expression.startsWith(`if(count(#{${DE}}) >= 6, `)
+        ).toBe(true)
+        expect(generator.expression).toContain('median(')
+        expect(generator.expression).not.toContain('§')
+        expect(generator.missingValueStrategy).toBe('SKIP_IF_ANY_VALUE_MISSING')
     })
 })
 

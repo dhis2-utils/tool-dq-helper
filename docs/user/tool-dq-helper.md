@@ -51,6 +51,8 @@ The number of periods depends on the period type of the data set:
 
 Quarterly thresholds use 8 quarters because the median of 4 values is not stable.
 
+A facility gets a threshold only when at least half of the window has a value: 6 of the previous 12 months, or 4 of the previous 8 quarters. With fewer values, the threshold rests on a handful of reports and flags many normal values. Until then, the facility shows no outlier value.
+
 The tool does not support weekly data sets. Weekly data is mostly disease surveillance, where a sudden increase can be an outbreak, not a data quality problem. Weekly case counts are also often low, and the outlier methods then flag many normal values.
 
 The three outlier indicators are:
@@ -198,15 +200,32 @@ Configurations created with versions 1.0.0 and 1.0.1 have older indicator expres
 
 The tool rewrites the numerators and denominators of the indicators. The indicators keep their names and IDs, so charts and dashboards keep working. Values in the period type of the data set do not change.
 
+## Convert a configuration from before version 1.0 { #tool-dq-helper-convert-legacy }
+
+Configurations created with versions of the tool before 1.0, or with the earlier guidance, use up to eight predictors and eight intermediate data elements for each data element. The tool does not convert them: the intermediate objects have stored data values, and charts, dashboards and other indicators can depend on them. Convert by hand, and test on a copy of the database first.
+
+> **Warning**
+>
+> Deleting metadata that charts, dashboards or other indicators use breaks them. Check every object before you delete it.
+
+Hints for the conversion:
+
+- **Find the objects.** On the **Configuration** tab, click **Show details** on the card to see the UID of every object. If the configuration has no card, the earlier version did not record it in the data store. Find its objects by name: they start with `DQ - ` and the data element name.
+- **Check where they are used.** Look for charts, pivot tables and dashboards that use the indicators, in particular in quarterly and yearly layouts. The old metrics sum correctly over quarters and years; the current ones show no value there (see [Periods in charts and pivot tables](#tool-dq-helper-periods)). Tell the owners of those charts.
+- **Choose how to convert:**
+    - **Remove and configure again.** On the card, click **Remove** and tick **Also delete the generated DHIS2 metadata**, then configure the data element again. The new indicators have new UIDs, so charts and dashboards must be updated. The import is blocked while objects with the same names exist.
+    - **Keep the indicator UIDs.** Rewrite the expressions of the existing completeness, consistency and outlier indicators with the current expressions (see the data quality chapters of the implementation guide), add the outlier values indicator, change the threshold predictor to the current generator with organisation units providing data set to include descendants, and then delete the intermediate predictors and data elements. Delete the data values of an intermediate data element before the data element itself. The tool does not track a configuration converted this way.
+- **Schedule the jobs again.** The current design needs only the threshold predictor job, followed by analytics.
+
 ## Known limitations { #tool-dq-helper-limitations }
 
 - Only monthly and quarterly data sets are supported. Other period types, for example weekly or yearly, are disabled in the form.
 - Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The tool calculates the outlier threshold for each attribute option, and the outlier indicators add the values and the thresholds of the options together. If an option stops reporting or reports irregularly, its threshold still counts for up to 12 months (8 quarters), and outliers in the total can be missed. To see them, view the outlier indicators by attribute option, with the category as a dimension or a filter. The preview shows a warning for such data sets.
 - Completeness counts every value of the data element, but uses the expected reports of the chosen data set only. If the data element is also collected through another data set, completeness can be higher than 100 %.
-- Instances that use the Doris analytics database are not supported yet ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)).
+- Instances that use the Doris analytics database need DHIS2 2.42.7.1, 2.43.3 or later ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)). The tool has not been tested with Doris.
 - With the modified Z-score, a facility that reported the same value in every period of the window has a threshold equal to that value, so any increase is an outlier. Use standard deviations for such data.
 - A facility needs reports from before the consistency window (see the table in [What the tool creates](#tool-dq-helper-metadata)) before it has a consistency value. New facilities show no value at first.
 - On DHIS2 v43, the threshold data element can be impossible to delete after the predictor has run, because of the data value change log. The tool deletes the other objects and reports the failure.
 - Configurations cannot be moved between instances. The data store holds UIDs, which differ between instances.
 - The tool sets no `code` on the metadata it creates, so it does not check codes for conflicts.
-- Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 v43 their consistency and outlier counts stop updating, because predictors that use only the selected organisation unit level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966), still present in 2.43.2.1). Remove them and configure the data element again.
+- Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 v43 their consistency and outlier counts stop updating, because predictors that use only the selected organisation unit level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966), still present in 2.43.2.1). See [Convert a configuration from before version 1.0](#tool-dq-helper-convert-legacy).

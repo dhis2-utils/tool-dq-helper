@@ -472,6 +472,13 @@ export interface PeriodProfile {
     kind: PeriodKind
     /** Samples the threshold predictor uses (sequentialSampleCount). */
     thresholdSamples: number
+    /**
+     * Minimum samples with a value before a threshold is written: half the
+     * window. With fewer, the median and MAD rest on a handful of values
+     * and flag many normal values (SL 2.43.2.1, ANC 1st visit, 2025: 21.6 %
+     * of values flagged with fewer than 6 months of data, 4.0 % with 6+).
+     */
+    minSamples: number
     /** Periods a facility must have reported in to count as consistent. */
     consistencyWindow: number
     /**
@@ -489,6 +496,7 @@ const PROFILES: Record<PeriodKind, PeriodProfile> = {
     monthly: {
         kind: 'monthly',
         thresholdSamples: 12,
+        minSamples: 6,
         consistencyWindow: 12,
         maxDays: 31,
         text: {
@@ -504,6 +512,7 @@ const PROFILES: Record<PeriodKind, PeriodProfile> = {
         kind: 'quarterly',
         // 4 quarters give an unstable median and MAD: use 2 years.
         thresholdSamples: 8,
+        minSamples: 4,
         consistencyWindow: 4,
         maxDays: 92,
         text: {
@@ -813,7 +822,7 @@ export const fillTemplate = (
 }
 
 /** Threshold generator expressions per outlier method (k substituted in). */
-export const thresholdGenerator = (
+const rawThresholdGenerator = (
     method: 'modZ' | 'sd',
     k: string
 ): { expression: string; description: string; strategy: string } => {
@@ -832,5 +841,20 @@ export const thresholdGenerator = (
         expression: `avg(#{§DE_SOURCE§}) + (${k} * stddevPop(#{§DE_SOURCE§}))`,
         description: `mean + ${k} SD`,
         strategy: 'SKIP_IF_ALL_VALUES_MISSING',
+    }
+}
+
+export const thresholdGenerator = (
+    method: 'modZ' | 'sd',
+    k: string,
+    profile: PeriodProfile = MONTHLY
+): { expression: string; description: string; strategy: string } => {
+    const raw = rawThresholdGenerator(method, k)
+    return {
+        ...raw,
+        // No threshold until the facility has minSamples values in the
+        // window. The 0 is not stored (the threshold data element has
+        // zeroIsSignificant false), so the period is not assessable.
+        expression: `if(count(#{§DE_SOURCE§}) >= ${profile.minSamples}, ${raw.expression}, 0)`,
     }
 }

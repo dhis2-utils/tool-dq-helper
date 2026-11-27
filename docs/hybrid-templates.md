@@ -205,9 +205,16 @@ synthetic data and values computed independently.
 ### The outlier threshold predictor
 
 The threshold is still a stored, dashboard-visible data element, computed
-each period per organisation unit from the previous periods (12 months,
-8 quarters or 52 weeks). Two methods are
-offered at configuration time:
+each period per organisation unit from the previous periods (12 months or
+8 quarters). The generator is wrapped in
+`if(count(#{§DE_SOURCE§}) >= minSamples, <method>, 0)` (6 of 12 months,
+4 of 8 quarters; `minSamples` in the period profile). The 0 is not stored
+(`zeroIsSignificant: false`), so a facility with less history is not
+assessable. On SL 2.43.2.1 (ANC 1st visit, 2025) half of the thresholds
+came from fewer than 6 months of data and flagged 21.6 % of values,
+against 4.0 % with 6 or more; the wrapper writes identical thresholds
+otherwise. Proposed by a national HMIS review (27 November 2026). Two
+methods are offered at configuration time:
 
 - **Modified Z-score (default, k = 3.5)** — `median + k·MAD/0.6745`, the
   method generally recommended for health data. MAD is computed with nested
@@ -298,11 +305,9 @@ Concretely:
   longer than the data set's"). The pre-1.0 predictor configuration
   stored facility-month flags, so its metrics summed correctly over
   quarters and years; for annual reviews built on it, V2 gives blanks.
-- **Doris analytics backend is not yet supported** for any subExpression
-  indicator ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)
-  — the generated SQL is PostgreSQL-specific). Work to address this is already
-  ongoing. Note the _old_ templates were already partially affected: plain completeness
-  has used a subExpression since the pre-platform tool.
+- **Doris analytics backend:** subExpression indicators generated
+  PostgreSQL-specific SQL ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793));
+  fixed in 2.42.7.1 and 2.43.3. Not tested with this tool.
 - **Modified-Z degeneracy:** a facility whose 12 window values are all
   identical has MAD = 0, so any increase is flagged. This is inherent to
   the method (the built-in DHIS2 outlier tools share it); the mean+SD
