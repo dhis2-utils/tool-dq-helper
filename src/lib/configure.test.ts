@@ -1,6 +1,8 @@
-import { QueryParams } from './api'
-import { buildPendingImport, PreviewRequest } from './configure'
-import { fakeApi, fakeUids, FakeApi } from './testUtils'
+import type { QueryParams } from './api'
+import type { PreviewRequest } from './configure'
+import { buildPendingImport } from './configure'
+import type { FakeApi } from './testUtils'
+import { fakeApi, fakeUids } from './testUtils'
 
 const DE_ID = 'SrcDe000001'
 const DS_ID = 'SrcDs000001'
@@ -135,10 +137,12 @@ describe('buildPendingImport', () => {
         expect(values?.denominator).toContain('.aggregationType(MAX)')
         expect(values?.numerator).toContain(`#{${DE_ID}}`)
         // The other two outlier indicators stay percentages
-        for (const indicator of pending.outlier.metadata.indicators || []) {
-            if (indicator.name?.endsWith('(%)')) {
-                expect(indicator.indicatorType).toEqual({ id: 'IndType0001' })
-            }
+        const percentages = (pending.outlier.metadata.indicators || []).filter(
+            (indicator) => indicator.name?.endsWith('(%)')
+        )
+        expect(percentages).toHaveLength(2)
+        for (const indicator of percentages) {
+            expect(indicator.indicatorType).toEqual({ id: 'IndType0001' })
         }
     })
 
@@ -183,7 +187,67 @@ describe('buildPendingImport', () => {
             () => {}
         )
         const indicator = (pending.completeness.metadata.indicators || [])[0]
-        expect(indicator.numerator).toContain(`#{${DE_ID}.Coc00000001}`)
+        // One value per facility and period: counted, no guard needed
+        expect(indicator.numerator).toBe(
+            `#{${DE_ID}.Coc00000001}.aggregationType(COUNT)`
+        )
+        expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
+        expect(pending.completeness.config['§COMPL_FORM§']).toBe('count')
+    })
+
+    it('counts values for a data element without disaggregation', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const indicator = (pending.completeness.metadata.indicators || [])[0]
+        expect(indicator.numerator).toBe(`#{${DE_ID}}.aggregationType(COUNT)`)
+        expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
+        expect(indicator.description).toContain('correct for any period')
+    })
+
+    it('guards every subExpression denominator with the period length', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const guarded = [
+            ...(pending.outlier.metadata.indicators || []),
+            ...(pending.consistency.metadata.indicators || []),
+        ]
+        expect(guarded).toHaveLength(4)
+        for (const indicator of guarded) {
+            expect(indicator.denominator).toMatch(
+                / \* if\(\[days\] <= 31, 1, 0\)$/
+            )
+            // [days] does not work inside a subExpression
+            expect(indicator.numerator).not.toContain('[days]')
+        }
+        expect(pending.outlier.config['§EXPR_VERSION§']).toBe('2')
+    })
+
+    it('warns about data sets with an attribute combination', async () => {
+        const plain = makeApi()
+        const { api } = fakeApi({
+            onGet: (resource, params) =>
+                resource === `dataSets/${DS_ID}`
+                    ? {
+                          id: DS_ID,
+                          name: 'Morbidity',
+                          shortName: 'Morbidity',
+                          periodType: 'Monthly',
+                          categoryCombo: { name: 'Nationality' },
+                      }
+                    : plain.api.get(resource, params),
+        })
+        const warnings: string[] = []
+        await buildPendingImport(api, baseRequest, (message) =>
+            warnings.push(message)
+        )
+        expect(warnings.join(' ')).toContain(
+            'attribute combination Nationality'
+        )
+        const quiet: string[] = []
+        await buildPendingImport(plain.api, baseRequest, (message) =>
+            quiet.push(message)
+        )
+        expect(quiet.join(' ')).not.toContain('attribute combination')
     })
 
     it('uses the plain subExpression indicator for the any-value approach', async () => {
@@ -200,6 +264,13 @@ describe('buildPendingImport', () => {
         const indicator = (pending.completeness.metadata.indicators || [])[0]
         expect(indicator.numerator).toBe(
             `subExpression(if(isNotNull(#{${DE_ID}}), 1, 0))`
+        )
+        expect(indicator.denominator).toBe(
+            `R{${DS_ID}.EXPECTED_REPORTS} * if([days] <= 31, 1, 0)`
+        )
+        // The 1.0.x description, so 1.0.x configurations match this form
+        expect(indicator.description).toBe(
+            'Measles new data element completeness, defined as 100 x (count of orgunits reporting)/(expected reports). An orgunit counts as reporting if it has a value for any disaggregation.'
         )
     })
 
@@ -234,24 +305,67 @@ describe('buildPendingImport', () => {
         expect(outlierProp?.numerator).toContain(`#{${thresholdDeId}}`)
     })
 
-    it('warns when the data set is not monthly', async () => {
-        const warnings: string[] = []
+    const withPeriodType = (periodType: string): FakeApi => {
         const monthly = makeApi()
-        const api = fakeApi({
+        return fakeApi({
             onGet: (resource, params) =>
                 resource === `dataSets/${DS_ID}`
                     ? {
                           id: DS_ID,
-                          name: 'Yearly set',
-                          shortName: 'Yearly set',
-                          periodType: 'Yearly',
+                          name: 'Surveillance',
+                          shortName: 'Surveillance',
+                          periodType,
                       }
                     : monthly.api.get(resource, params),
         })
-        await buildPendingImport(api.api, baseRequest, (message) =>
-            warnings.push(message)
+    }
+
+    it('refuses a data set with an unsupported period type', async () => {
+        const { api } = withPeriodType('Yearly')
+        await expect(
+            buildPendingImport(api, baseRequest, () => {})
+        ).rejects.toThrow('Yearly')
+    })
+
+    it('keeps the 1.0.x monthly names and windows', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const consistency = (pending.consistency.metadata.indicators || [])[0]
+        expect(consistency.name).toBe(
+            'DQ - Measles new facilities consistently reporting last 12 months (%)'
         )
-        expect(warnings.join(' ')).toContain('Only monthly data sets')
+        expect(consistency.shortName).toBe('Measles new reported 12 mnths (%)')
+        expect(consistency.numerator).toContain('periodOffset(-12)')
+        expect(consistency.numerator).not.toContain('periodOffset(-13)')
+        expect(consistency.denominator).toContain('periodOffset(-24)')
+        const predictor = (pending.outlier.metadata.predictors || [])[0]
+        expect(predictor.periodType).toBe('Monthly')
+        expect(predictor.sequentialSampleCount).toBe(12)
+        expect(pending.outlier.config['§PERIOD_TYPE§']).toBe('Monthly')
+    })
+
+    it('refuses weekly data sets', async () => {
+        const { api } = withPeriodType('WeeklyWednesday')
+        await expect(
+            buildPendingImport(api, baseRequest, () => {})
+        ).rejects.toThrow('WeeklyWednesday')
+    })
+
+    it('uses the quarterly windows and guard', async () => {
+        const { api } = withPeriodType('Quarterly')
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const predictor = (pending.outlier.metadata.predictors || [])[0]
+        expect(predictor.periodType).toBe('Quarterly')
+        expect(predictor.sequentialSampleCount).toBe(8)
+        const consistency = (pending.consistency.metadata.indicators || [])[0]
+        expect(consistency.name).toContain('last 4 quarters')
+        expect(consistency.shortName).toContain('4 qtrs')
+        expect(consistency.numerator).toContain('== 4,')
+        expect(consistency.numerator).toContain('periodOffset(-4)')
+        expect(consistency.numerator).not.toContain('periodOffset(-5)')
+        expect(consistency.denominator).toContain('periodOffset(-8)')
+        expect(consistency.denominator).toContain('if([days] <= 92, 1, 0)')
+        expect(JSON.stringify(pending.outlier.metadata)).not.toMatch(/month/i)
     })
 
     describe('conflict detection', () => {
@@ -292,10 +406,11 @@ describe('buildPendingImport', () => {
                 expect(filter).toContain(commaName)
             }
             // and no comma-containing name may appear inside an in:[…] filter
-            for (const filter of conflictFilters) {
-                if (filter.startsWith('name:in:[')) {
-                    expect(filter).not.toContain(commaName)
-                }
+            const inFilters = conflictFilters.filter((filter) =>
+                filter.startsWith('name:in:[')
+            )
+            for (const filter of inFilters) {
+                expect(filter).not.toContain(commaName)
             }
         })
     })

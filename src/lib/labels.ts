@@ -13,7 +13,7 @@ import {
     templateHybridOutlier,
     templateOutlier,
 } from './templates'
-import { CheckType, MetadataKind } from './types'
+import type { CheckType, MetadataKind } from './types'
 
 type LabelMap = Record<string, [MetadataKind, string]>
 
@@ -133,6 +133,8 @@ export const checkTypeLabel = (checkType: CheckType): string => {
             return i18n.t('Consistency')
         case 'completeness':
             return i18n.t('Completeness')
+        default:
+            return String(checkType)
     }
 }
 

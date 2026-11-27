@@ -1,6 +1,7 @@
 import { runImport } from './importer'
-import { fakeApi, FakeApi } from './testUtils'
-import { BaseConfig, PendingImport } from './types'
+import type { FakeApi } from './testUtils'
+import { defined, fakeApi } from './testUtils'
+import type { BaseConfig, PendingImport } from './types'
 
 const baseConfig: BaseConfig = {
     userGroup: 'UserGrp0001',
@@ -102,10 +103,18 @@ describe('runImport', () => {
             .find((call) => call.id === baseConfig.predictorGroupAnalysis)
 
         expect(
-            (thresholdPut?.data as { predictors: { id: string }[] }).predictors
+            (
+                defined(thresholdPut, 'threshold group PUT').data as {
+                    predictors: { id: string }[]
+                }
+            ).predictors
         ).toEqual([{ id: THRESHOLD_PD }])
         expect(
-            (analysisPut?.data as { predictors: { id: string }[] }).predictors
+            (
+                defined(analysisPut, 'analysis group PUT').data as {
+                    predictors: { id: string }[]
+                }
+            ).predictors
         ).toEqual([{ id: ANALYSIS_PD }])
     })
 

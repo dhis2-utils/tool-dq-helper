@@ -9,7 +9,7 @@ import {
     Tag,
 } from '@dhis2/ui'
 import React from 'react'
-import { ImportResultRow } from '@/lib/types'
+import type { ImportResultRow } from '@/lib/types'
 
 export const ImportResultsTable = ({
     results,

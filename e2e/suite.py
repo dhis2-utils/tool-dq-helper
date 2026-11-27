@@ -192,19 +192,28 @@ def org_units_for_seed(api):
     return [u["id"] for u in units], label
 
 
-def seed(api, state, run_id):
+# Period types the tool supports, with the windows it must generate:
+# (threshold samples, consistency window, text in the consistency name).
+PERIODS = {
+    "Monthly": (12, 12, "last 12 months"),
+    "Quarterly": (8, 4, "last 4 quarters"),
+}
+
+
+def seed_one(api, state, run_id, period_type, units):
+    """A data element in a data set of the given period type."""
     de_id, ds_id = api.uids(2)
-    de_name = f"{PREFIX} {run_id} cases"
-    ds_name = f"{PREFIX} {run_id} monthly"
-    units, level_label = org_units_for_seed(api)
+    tag = period_type.lower()
+    de_name = f"{PREFIX} {run_id} {tag} cases"
+    ds_name = f"{PREFIX} {run_id} {tag}"
     state.remember("dataElements", de_id)
     response = api.post(
         "dataElements",
         {
             "id": de_id,
             "name": de_name,
-            "shortName": f"E2E {run_id} cases",
-            "code": f"E2E_DQH_{run_id}",
+            "shortName": f"E2E {run_id} {tag[:3]} cases",
+            "code": f"E2E_DQH_{run_id}_{tag[:3].upper()}",
             "valueType": "INTEGER_ZERO_OR_POSITIVE",
             "domainType": "AGGREGATE",
             "aggregationType": "SUM",
@@ -217,19 +226,28 @@ def seed(api, state, run_id):
         {
             "id": ds_id,
             "name": ds_name,
-            "shortName": f"E2E {run_id} monthly",
-            "periodType": "Monthly",
+            "shortName": f"E2E {run_id} {tag}",
+            "periodType": period_type,
             "dataSetElements": [{"dataElement": {"id": de_id}}],
             "organisationUnits": [{"id": u} for u in units],
         },
     )
     response.raise_for_status()
     return {
+        "period_type": period_type,
         "de_id": de_id,
         "de_name": de_name,
         "ds_name": ds_name,
-        "level_label": level_label,
     }
+
+
+def seed(api, state, run_id):
+    """One data set per supported period type, and one weekly data set,
+    which the form must disable."""
+    units, level_label = org_units_for_seed(api)
+    sets = [seed_one(api, state, run_id, pt, units) for pt in PERIODS]
+    unsupported = seed_one(api, state, run_id, "Weekly", units)
+    return {"sets": sets, "unsupported": unsupported, "level_label": level_label}
 
 
 # --- checks ----------------------------------------------------------------
@@ -242,18 +260,51 @@ def generated(api, de_name):
     }
 
 
-def check_import(api, results, seeded):
+def check_import(api, results, seeded, tag):
     objects = generated(api, seeded["de_name"])
     counts = {k: len(v) for k, v in objects.items()}
     expected = {"indicators": INDICATOR_COUNT, "predictors": 1, "dataElements": 1}
-    results.record("import-metadata-created", counts == expected, f"found {counts}")
+    results.record(f"{tag}import-metadata-created", counts == expected, f"found {counts}")
     stored = api.store_get(DQ_STORE, "outliers") or []
     ours = [e for e in stored if seeded["de_id"] in e]
-    results.record("import-store-entry", len(ours) == 1, f"{len(ours)} outlier entries")
+    results.record(f"{tag}import-store-entry", len(ours) == 1, f"{len(ours)} outlier entries")
     return objects
 
 
-def check_expressions(api, results, objects):
+def check_period_windows(api, results, seeded, tag):
+    """The predictor and the consistency indicator use the period type's windows."""
+    samples, window, name_text = PERIODS[seeded["period_type"]]
+    predictors = api.get(
+        "predictors",
+        filter=f"name:like:DQ - {seeded['de_name']}",
+        fields="periodType,sequentialSampleCount",
+    )["predictors"]
+    got = [(p["periodType"], p["sequentialSampleCount"]) for p in predictors]
+    results.record(
+        f"{tag}predictor-period-windows",
+        got == [(seeded["period_type"], samples)],
+        f"{got}",
+    )
+    consistency = api.get(
+        "indicators",
+        filter=[f"name:like:DQ - {seeded['de_name']}", "name:like:consistently"],
+        fields="name,numerator,denominator",
+    )["indicators"]
+    ok = (
+        len(consistency) == 1
+        and name_text in consistency[0]["name"]
+        and f"periodOffset(-{window})" in consistency[0]["numerator"]
+        and f"periodOffset(-{window + 1})" not in consistency[0]["numerator"]
+        and f"periodOffset(-{2 * window})" in consistency[0]["denominator"]
+    )
+    results.record(
+        f"{tag}consistency-window",
+        ok,
+        consistency[0]["name"] if consistency else "no consistency indicator",
+    )
+
+
+def check_expressions(api, results, objects, tag):
     """The server must accept every generated expression."""
     bad = []
     for indicator in objects["indicators"]:
@@ -266,7 +317,56 @@ def check_expressions(api, results, objects):
             )
             if response.status_code != 200 or response.json().get("status") != "OK":
                 bad.append(f"{indicator['name']} {side}")
-    results.record("expressions-valid", not bad, "; ".join(bad))
+    results.record(f"{tag}expressions-valid", not bad, "; ".join(bad))
+
+
+GUARD = {"Monthly": "if([days] <= 31, 1, 0)", "Quarterly": "if([days] <= 92, 1, 0)"}
+
+
+def indicator_expressions(api, seeded):
+    return api.get(
+        "indicators",
+        filter=f"name:like:DQ - {seeded['de_name']}",
+        fields="id,name,numerator,denominator",
+        paging="false",
+    )["indicators"]
+
+
+def check_guards(api, results, seeded, tag):
+    """Completeness counts values; the other four indicators carry the period guard."""
+    guard = GUARD[seeded["period_type"]]
+    bad = []
+    for ind in indicator_expressions(api, seeded):
+        if "completeness" in ind["name"]:
+            if ind["numerator"] != f"#{{{seeded['de_id']}}}.aggregationType(COUNT)" or "[days]" in ind["denominator"]:
+                bad.append(f"completeness: {ind['numerator']} / {ind['denominator']}")
+        elif not ind["denominator"].endswith(f" * {guard}"):
+            bad.append(f"{ind['name']}: {ind['denominator'][-40:]}")
+    results.record(f"{tag}period-guards", not bad, "; ".join(bad))
+
+
+def downgrade_to_1_0(api, seeded):
+    """Rewrite a configuration as 1.0.x left it: no guards, the subExpression
+    completeness numerator, no expression version in the data store."""
+    inds = api.get(
+        "indicators",
+        filter=f"name:like:DQ - {seeded['de_name']}",
+        fields=":owner",
+        paging="false",
+    )["indicators"]
+    for ind in inds:
+        ind["denominator"] = ind["denominator"].replace(f" * {GUARD['Monthly']}", "")
+        if "completeness" in ind["name"]:
+            ind["numerator"] = f"subExpression(if(isNotNull(#{{{seeded['de_id']}}}), 1, 0))"
+    api.post("metadata", {"indicators": inds}).raise_for_status()
+    for key in DQ_KEYS:
+        entries = api.store_get(DQ_STORE, key) or []
+        for entry in entries:
+            for config in entry.values():
+                if config.get("§DE_SOURCE§", "").split(".")[0] == seeded["de_id"]:
+                    for k in [k for k in config if k in ("§EXPR_VERSION§", "§COMPL_FORM§")]:
+                        del config[k]
+        api.store_put(DQ_STORE, key, entries)
 
 
 def check_threshold_edit(api, results, seeded, value):
@@ -276,10 +376,10 @@ def check_threshold_edit(api, results, seeded, value):
     results.record("edit-threshold-renames-predictor", ok, f"{names}")
 
 
-def check_removed(api, results, seeded):
+def check_removed(api, results, seeded, tag):
     objects = generated(api, seeded["de_name"])
     left = {k: len(v) for k, v in objects.items() if v}
-    results.record("remove-deletes-metadata", not left, f"left: {left}")
+    results.record(f"{tag}remove-deletes-metadata", not left, f"left: {left}")
     stored = []
     for key in DQ_KEYS:
         stored += [
@@ -287,7 +387,7 @@ def check_removed(api, results, seeded):
             for e in api.store_get(DQ_STORE, key) or []
             if seeded["de_id"] in e
         ]
-    results.record("remove-clears-store", not stored, f"{len(stored)} entries left")
+    results.record(f"{tag}remove-clears-store", not stored, f"{len(stored)} entries left")
 
 
 # --- the browser part ------------------------------------------------------
@@ -299,8 +399,39 @@ def preview_lists_all(app):
     return rows >= 7, f"{rows} rows"
 
 
+def configure(app, results, seeded, level_label, tag):
+    """Fill the form, preview and import one configuration."""
+    app.tab("Add new")
+    app.fill_form(
+        data_set=seeded["ds_name"],
+        data_element=seeded["de_name"],
+        ou_level=level_label,
+    )
+    app.preview()
+    results.record(f"{tag}preview-lists-objects", *preview_lists_all(app))
+    app.import_previewed()
+    ok_cells = app.section("Import results", "Close").get_by_text("OK", exact=True).count()
+    results.record(f"{tag}import-steps-ok", ok_cells >= 9, f"{ok_cells} steps OK")
+    app.close_results()
+
+
+def check_unsupported_disabled(app, results, seeded):
+    """A data set with an unsupported period type cannot be chosen."""
+    app.tab("Add new")
+    app.field(dq_ui.LABEL_DATA_SET).locator(dq_ui.SELECT_INPUT).click()
+    app.root.locator(dq_ui.FILTER_INPUT).fill(seeded["ds_name"])
+    option = app.root.locator(dq_ui.SELECT_OPTION).filter(
+        has=app.root.get_by_text(seeded["ds_name"], exact=True)
+    ).first
+    disabled = "disabled" in (option.get_attribute("class") or "")
+    results.record("unsupported-period-disabled", disabled, option.get_attribute("class") or "")
+    app.page.keyboard.press("Escape")
+
+
 def drive_app(api, results, env, seeded, app_key, shots):
     new_k = 3.0
+    monthly, *others = seeded["sets"]
+    level_label = seeded["level_label"]
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         context = browser.new_context(viewport={"width": 1280, "height": 800})
@@ -313,29 +444,48 @@ def drive_app(api, results, env, seeded, app_key, shots):
             app.initialise_if_needed()
             results.record("open-and-initialise", app.root.get_by_role("tab", name="Add new").count() == 1)
 
-            app.fill_form(
-                data_set=seeded["ds_name"],
-                data_element=seeded["de_name"],
-                ou_level=seeded["level_label"],
-            )
-            app.preview()
-            results.record("preview-lists-objects", *preview_lists_all(app))
-            page.screenshot(path=os.path.join(shots, "preview.png"))
+            check_unsupported_disabled(app, results, seeded["unsupported"])
 
-            app.import_previewed()
-            ok_cells = app.section("Import results", "Close").get_by_text("OK", exact=True).count()
-            results.record("import-steps-ok", ok_cells >= 9, f"{ok_cells} steps OK")
-            app.close_results()
-            objects = check_import(api, results, seeded)
-            check_expressions(api, results, objects)
+            # The full lifecycle on the monthly data set.
+            configure(app, results, monthly, level_label, "")
+            page.screenshot(path=os.path.join(shots, "imported.png"))
+            objects = check_import(api, results, monthly, "")
+            check_period_windows(api, results, monthly, "")
+            check_expressions(api, results, objects, "")
 
             app.tab("Configuration")
-            app.edit_threshold(seeded["de_name"], new_k)
-            check_threshold_edit(api, results, seeded, new_k)
+            app.edit_threshold(monthly["de_name"], new_k)
+            check_threshold_edit(api, results, monthly, new_k)
 
-            app.remove(seeded["de_name"], delete_metadata=True)
+            check_guards(api, results, monthly, "")
+
+            # A configuration from 1.0.x: the card offers the update, which
+            # restores the guards; removal must still pass the safety checks.
+            downgrade_to_1_0(api, monthly)
+            app.open(major)
+            app.tab("Configuration")
+            offered = app.card(monthly["de_name"]).get_by_role("button", name="Update expressions").count() == 1
+            results.record("update-offered-for-old-expressions", offered)
+            app.update_expressions(monthly["de_name"])
+            check_guards(api, results, monthly, "updated-")
+            gone = app.card(monthly["de_name"]).get_by_role("button", name="Update expressions").count() == 0
+            results.record("update-clears-outdated-marker", gone)
+
+            app.remove(monthly["de_name"], delete_metadata=True)
             page.screenshot(path=os.path.join(shots, "after-remove.png"))
-            check_removed(api, results, seeded)
+            check_removed(api, results, monthly, "")
+
+            # Weekly and quarterly: configure, check the windows, remove.
+            for other in others:
+                tag = other["period_type"].lower() + "-"
+                configure(app, results, other, level_label, tag)
+                objects = check_import(api, results, other, tag)
+                check_period_windows(api, results, other, tag)
+                check_guards(api, results, other, tag)
+                check_expressions(api, results, objects, tag)
+                app.tab("Configuration")
+                app.remove(other["de_name"], delete_metadata=True)
+                check_removed(api, results, other, tag)
         except Exception as error:
             page.screenshot(path=os.path.join(shots, "failure.png"))
             results.record("ui-flow", False, f"{type(error).__name__}: {str(error)[:300]}")
@@ -423,8 +573,10 @@ def main():
     try:
         drive_app(api, results, env, seeded, info["app_key"], shots)
     finally:
-        remove_store_entries(api, [seeded["de_id"]])
-        delete_generated(api, seeded["de_name"])
+        all_sets = [*seeded["sets"], seeded["unsupported"]]
+        remove_store_entries(api, [one["de_id"] for one in all_sets])
+        for one in all_sets:
+            delete_generated(api, one["de_name"])
         delete_objects(api, state.objects)
         state.forget()
         undo_app_setup(api, base_before)

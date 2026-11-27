@@ -2,8 +2,9 @@
 // adds the created objects to the app-managed groups, and records the
 // configuration in the dataStore.
 import i18n from '@dhis2/d2-i18n'
-import { D2Api, errorStatus } from './api'
-import {
+import type { D2Api } from './api'
+import { errorStatus } from './api'
+import type {
     BaseConfig,
     CheckImport,
     ImportResultRow,
@@ -156,6 +157,7 @@ const importCheck = async (
             if (step.members.length === 0) {
                 continue
             }
+            // oxlint-disable-next-line no-await-in-loop -- each step reads and rewrites a whole group; sequential so steps never overwrite each other
             const report = await addToGroup(api, {
                 groupKind: step.groupKind,
                 groupId: step.groupId,

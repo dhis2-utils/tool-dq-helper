@@ -1,6 +1,7 @@
-import { fakeApi, FakeApi } from './testUtils'
+import type { FakeApi } from './testUtils'
+import { defined, fakeApi } from './testUtils'
 import { updateOutlierThreshold } from './threshold'
-import { PlaceholderConfig } from './types'
+import type { PlaceholderConfig } from './types'
 
 const DE_SOURCE = 'SrcDe000001'
 const THRESHOLD_DE = 'ThrDe000001'
@@ -105,7 +106,10 @@ describe('updateOutlierThreshold', () => {
             .find('put', 'dataStore/dqConfig')
             .find((call) => call.id === 'outliers')
         const savedEntry = (
-            storePut?.data as Record<string, PlaceholderConfig>[]
+            defined(storePut, 'dataStore PUT').data as Record<
+                string,
+                PlaceholderConfig
+            >[]
         )[0]
         const saved = savedEntry[DE_SOURCE]
 
@@ -193,7 +197,7 @@ describe('updateOutlierThreshold (V2 hybrid, modified-Z)', () => {
             (call) => (call.data as { predictors?: unknown[] }).predictors
         )
         const predictor = (
-            predictorPost?.data as {
+            defined(predictorPost, 'predictor POST').data as {
                 predictors: {
                     name: string
                     generator: { expression: string }

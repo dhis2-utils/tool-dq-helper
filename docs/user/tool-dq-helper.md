@@ -10,7 +10,7 @@ This documentation does not explain how to interpret the metrics. The method is 
 
 - The tool supports DHIS2 v41 and later.
 - You need a user who can create and delete data elements, predictors, indicators and their groups, and who can write to the data store. In practice this is a superuser.
-- The data set must have the period type **Monthly**.
+- The data set must have the period type **Monthly** or **Quarterly**.
 - The instance must have an indicator type with factor 1, for example "Number". Most databases already have one.
 
 > **Warning**
@@ -22,7 +22,7 @@ This documentation does not explain how to interpret the metrics. The method is 
 Install the tool in one of two ways:
 
 - **From GitHub:** download the zip file from the latest [release of tool-dq-helper](https://github.com/dhis2-utils/tool-dq-helper/releases). In the **App Management** app, upload the zip file.
-- **From the toolbox:** install the tool from the DHIS2 Admin Toolbox app. <!-- VERIFY: tool-dq-helper is listed in tool-box tools.json -->
+- **From the toolbox:** install the tool from the DHIS2 Admin Toolbox app.
 
 The tool is not published on the App Hub.
 
@@ -36,17 +36,40 @@ The tool creates a user group, the metadata groups it uses to track what it crea
 
 For each data element that you configure, the tool creates seven metadata objects:
 
-| Metric       | What it measures                                                                                                                   | Metadata                                  |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Outliers     | Values above an outlier threshold. The threshold is calculated each month for each organisation unit, from the previous 12 months. | 1 predictor, 1 data element, 3 indicators |
-| Consistency  | Facilities that reported in all of the last 12 months, out of the facilities that reported in any of them.                         | 1 indicator                               |
-| Completeness | Facilities that reported a value, out of the reports expected for the data set.                                                    | 1 indicator                               |
+| Metric       | What it measures                                                                                                                  | Metadata                                  |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Outliers     | Values above an outlier threshold. The threshold is calculated each period for each organisation unit, from the previous periods. | 1 predictor, 1 data element, 3 indicators |
+| Consistency  | Facilities that reported in all of the last periods, out of the facilities that reported in any of them.                          | 1 indicator                               |
+| Completeness | Values reported, out of the reports expected for the data set.                                                                    | 1 indicator                               |
+
+The number of periods depends on the period type of the data set:
+
+| Period type | Outlier threshold calculated from | Consistency window | History that consistency needs |
+| ----------- | --------------------------------- | ------------------ | ------------------------------ |
+| Monthly     | Previous 12 months                | Last 12 months     | Reports 12 to 24 months back   |
+| Quarterly   | Previous 8 quarters               | Last 4 quarters    | Reports 4 to 8 quarters back   |
+
+Quarterly thresholds use 8 quarters because the median of 4 values is not stable.
+
+The tool does not support weekly data sets. Weekly data is mostly disease surveillance, where a sudden increase can be an outbreak, not a data quality problem. Weekly case counts are also often low, and the outlier methods then flag many normal values.
 
 The three outlier indicators are:
 
 - **Values that are outliers (%)**: the share of values that are above the threshold.
 - **Excluding outliers (%)**: the sum of the values that are not outliers, as a share of the sum of all values.
-- **Outlier values**: the reported value itself when it is above the threshold. In a pivot table by facility and month, it lists only the outliers.
+- **Outlier values**: the reported value itself when it is above the threshold. In a pivot table by facility and period, it lists only the outliers.
+
+### Periods in charts and pivot tables { #tool-dq-helper-periods }
+
+DHIS2 calculates the outlier and consistency indicators for each facility in the period of the chart, not in the period of the data. In a longer period, for example a year for a monthly data set, the calculation would use yearly totals and give wrong values. These indicators therefore show no value in periods longer than the period type of the data set.
+
+| Indicator                          | In the period type of the data set | In longer periods, for example a year                         |
+| ---------------------------------- | ---------------------------------- | ------------------------------------------------------------- |
+| Completeness                       | Value                              | Value: all reports in the period, out of all expected reports |
+| Completeness, "any disaggregation" | Value                              | No value                                                      |
+| Outlier and consistency indicators | Value                              | No value                                                      |
+
+For an annual review of outliers, use a pivot table with the months as columns.
 
 Only the outlier threshold is a stored value, written by a predictor. All the other metrics are indicators, which DHIS2 calculates when you open a chart or a pivot table. They do not need a scheduled job, and they do not go out of date when data is edited later.
 
@@ -57,7 +80,7 @@ The tool adds every object to its own metadata groups, so that it can find them 
 ## Configure a data element { #tool-dq-helper-configure }
 
 1. Open the **Add new** tab.
-2. In **Data set**, choose the data set. Type in the filter box to shorten the list.
+2. In **Data set**, choose the data set. Type in the filter box to shorten the list. Data sets with a period type that the tool does not support, for example weekly or yearly, are disabled.
 
     ![The data set list, filtered](resources/images/tool-dq-helper/filter-data-set.png)
 
@@ -111,7 +134,7 @@ The tool shows the status of each import step.
 The consistency and completeness indicators work after the next analytics table update. The outlier indicators also need the threshold predictor to run.
 
 1. Open the **Scheduler** app.
-2. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (thresholds)**. Schedule it to run every night.
+2. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (thresholds)**. Schedule it to run every night. The job runs the predictors of every period type.
 3. Schedule the analytics table update to run after the predictor job.
 
 The outlier metrics show values after the first predictor run followed by an analytics table update.
@@ -122,7 +145,7 @@ The **Configuration** tab lists every configured data element. Each card shows t
 
 ![The Configuration tab](resources/images/tool-dq-helper/configuration.png)
 
-1. Click **Show details** to see the UID of every metadata object.
+1. Click **Show details** to see the period type and the UID of every metadata object. Click **Hide details** to close them.
 
     ![A configuration with its details](resources/images/tool-dq-helper/configuration-details.png)
 
@@ -162,14 +185,27 @@ The tool deletes the metadata of a metric only if every object of that metric pa
 
 If an object fails a check, the tool keeps all the metadata of that metric and says why. If DHIS2 refuses a delete, for example because a dashboard item uses an indicator, the tool reports which object type failed.
 
+## Update configurations from an earlier version { #tool-dq-helper-update }
+
+Configurations created with versions 1.0.0 and 1.0.1 have older indicator expressions. They give wrong values in quarterly and yearly charts, and their completeness is wrong for data sets with an attribute combination. The **Configuration** tab marks them **Expressions outdated**.
+
+> **Note**
+>
+> The update changes values in periods longer than the period type of the data set: completeness becomes correct, and the other indicators show no value. Tell the users of charts and dashboards that use these indicators in quarterly or yearly layouts.
+
+1. On the **Configuration** tab, click **Update expressions** on the card.
+2. Click **Update** in the confirmation dialog.
+
+The tool rewrites the numerators and denominators of the indicators. The indicators keep their names and IDs, so charts and dashboards keep working. Values in the period type of the data set do not change.
+
 ## Known limitations { #tool-dq-helper-limitations }
 
-- Only monthly data sets are supported. For other period types, the tool shows a warning, and you must correct the generated expressions by hand.
-- Use the indicators only with monthly periods. The 12-month windows follow the period type of the chart: in a quarterly chart, the consistency indicator means "the last 12 quarters".
+- Only monthly and quarterly data sets are supported. Other period types, for example weekly or yearly, are disabled in the form.
+- Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The tool calculates the outlier threshold for each attribute option, and the outlier indicators add the values and the thresholds of the options together. If an option stops reporting or reports irregularly, its threshold still counts for up to 12 months (8 quarters), and outliers in the total can be missed. The preview shows a warning for such data sets.
 - Instances that use the Doris analytics database are not supported yet ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)).
-- With the modified Z-score, a facility that reported the same value in all 12 months has a threshold equal to that value, so any increase is an outlier. Use standard deviations for such data.
-- A facility needs reports 12 to 24 months back before it has a consistency value. Facilities in their first year show no value.
+- With the modified Z-score, a facility that reported the same value in every period of the window has a threshold equal to that value, so any increase is an outlier. Use standard deviations for such data.
+- A facility needs reports from before the consistency window (see the table in [What the tool creates](#tool-dq-helper-metadata)) before it has a consistency value. New facilities show no value at first.
 - On DHIS2 v43, the threshold data element can be impossible to delete after the predictor has run, because of the data value change log. The tool deletes the other objects and reports the failure.
 - Configurations cannot be moved between instances. The data store holds UIDs, which differ between instances.
 - The tool sets no `code` on the metadata it creates, so it does not check codes for conflicts.
-- Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 2.43.0 and 2.43.1 their consistency and outlier counts stop updating; remove them and configure the data element again.
+- Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 v43 their consistency and outlier counts stop updating, because predictors that use only the selected organisation unit level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966), still present in 2.43.2.1). Remove them and configure the data element again.

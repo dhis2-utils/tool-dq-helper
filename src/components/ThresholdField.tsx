@@ -19,7 +19,9 @@ export const isValidThreshold = (
 ): boolean => {
     const { min, max } = RANGE[method]
     return (
-        Boolean(value) && parseFloat(value) >= min && parseFloat(value) <= max
+        Boolean(value) &&
+        Number.parseFloat(value) >= min &&
+        Number.parseFloat(value) <= max
     )
 }
 

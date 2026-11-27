@@ -190,6 +190,13 @@ class App:
             self.root.get_by_role("button", name="Save").click()
             self.settle()
 
+    def update_expressions(self, data_element):
+        self.card(data_element).get_by_role("button", name="Update expressions").click()
+        dialog = self.root.get_by_role("dialog")
+        dialog.get_by_role("button", name="Update", exact=True).click()
+        dialog.wait_for(state="detached", timeout=120_000)
+        self.settle()
+
     def remove(self, data_element, delete_metadata, confirm=True):
         self.card(data_element).get_by_role("button", name="Remove").click()
         dialog = self.root.get_by_role("dialog")

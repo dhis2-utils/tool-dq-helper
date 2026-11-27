@@ -11,7 +11,7 @@ import {
 } from '@dhis2/ui'
 import React from 'react'
 import styles from './PreviewSection.module.css'
-import { MetadataObject, PendingImport } from '@/lib/types'
+import type { MetadataObject, PendingImport } from '@/lib/types'
 
 interface ColumnSpec {
     header: string

@@ -3,9 +3,10 @@
 // expression, then records the new value in the dataStore. Handles both
 // legacy (mean + k SD, 5 predictors) and V2 hybrid configurations
 // (single threshold predictor; modified-Z or mean + k SD).
-import { D2Api } from './api'
+import type { D2Api } from './api'
+import { recordEdit } from './edits'
 import { thresholdGenerator } from './templates'
-import { MetadataObject, PlaceholderConfig, StoreEntry } from './types'
+import type { MetadataObject, PlaceholderConfig, StoreEntry } from './types'
 
 /**
  * Replace the old SD value with the new one in the strings the templates
@@ -23,7 +24,7 @@ const replaceSD = (value: string, oldSD: string, newSD: string): string =>
         .join(`+ ${newSD} SD)`)
 
 /** Fetch the objects, apply `mutate` to each, and import them back. */
-const updateObjects = async (
+export const updateObjects = async (
     api: D2Api,
     spec: {
         endpoint: 'dataElements' | 'predictors' | 'indicators'
@@ -62,7 +63,7 @@ const stampEditedAt = async (
         `predictors/${predictorId}`,
         { fields: 'lastUpdated' }
     )
-    config.editedAt = stamp.lastUpdated
+    recordEdit(config, stamp.lastUpdated)
 }
 
 /** V2 hybrid: only the threshold data element + predictor embed k. */

@@ -1,9 +1,9 @@
 // Assembles the "Configuration" tab data: merges the three dataStore
 // arrays into one entry per data element, and checks whether the
 // referenced generated metadata still exists.
-import { D2Api } from './api'
+import type { D2Api } from './api'
 import { allLabelMaps, formatOuLevelName } from './labels'
-import { MetadataKind, PlaceholderConfig, StoreEntry } from './types'
+import type { MetadataKind, PlaceholderConfig, StoreEntry } from './types'
 
 export interface MissingMetadataItem {
     type: MetadataKind
@@ -135,24 +135,28 @@ export const assembleOverview = async (api: D2Api): Promise<OverviewData> => {
         indicator: null,
     }
     try {
-        for (const kind of Object.keys(referencedByKind) as MetadataKind[]) {
-            const ids = [...referencedByKind[kind]]
-            if (ids.length === 0) {
-                continue
-            }
-            const endpoint = endpointByKind[kind]
-            const result = await api.get<Record<string, { id: string }[]>>(
-                endpoint,
-                {
-                    filter: `id:in:[${ids.join(',')}]`,
-                    fields: 'id',
-                    paging: false,
-                }
+        const kinds = (Object.keys(referencedByKind) as MetadataKind[]).filter(
+            (kind) => referencedByKind[kind].size > 0
+        )
+        const results = await Promise.all(
+            kinds.map((kind) =>
+                api.get<Record<string, { id: string }[]>>(
+                    endpointByKind[kind],
+                    {
+                        filter: `id:in:[${[...referencedByKind[kind]].join(',')}]`,
+                        fields: 'id',
+                        paging: false,
+                    }
+                )
             )
+        )
+        kinds.forEach((kind, index) => {
             existingByKind[kind] = new Set(
-                (result[endpoint] || []).map((object) => object.id)
+                (results[index][endpointByKind[kind]] || []).map(
+                    (object) => object.id
+                )
             )
-        }
+        })
     } catch (error) {
         console.warn(
             'Could not check referenced metadata existence; warnings will be suppressed.',

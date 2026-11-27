@@ -40,7 +40,7 @@ The dev server starts on http://localhost:3000. The proxy handles authentication
 
 ```sh
 pnpm test             # unit tests
-pnpm run lint         # eslint and prettier check
+pnpm run lint         # Ultracite check (Oxlint and Oxfmt)
 pnpm exec tsc --noEmit
 pnpm run build        # writes build/bundle/tool-dq-helper-<version>.zip
 ```
