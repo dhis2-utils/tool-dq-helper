@@ -132,7 +132,8 @@ class App:
         self.choose(LABEL_DATA_ELEMENT, data_element)
         if disaggregation:
             self.choose(LABEL_DISAGGREGATION, disaggregation)
-            if disaggregation == TOTAL:
+            # The label carries " — from data set override" when the data set overrides the combo
+            if disaggregation.startswith(TOTAL):
                 if proxy:
                     self.root.get_by_text(PROXY_APPROACH, exact=True).click()
                     self.choose(LABEL_PROXY, proxy)

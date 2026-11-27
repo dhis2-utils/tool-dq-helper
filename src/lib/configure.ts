@@ -437,7 +437,7 @@ export const buildPendingImport = async (
     if (attributeCombo && attributeCombo !== 'default') {
         onWarning(
             i18n.t(
-                'The data set has the attribute combination {{- combo}}. Outlier thresholds are calculated for each attribute option and added up. If an option stops reporting or reports irregularly, outliers in the total can be missed for up to {{window}}.',
+                'The data set has the attribute combination {{- combo}}. Outlier thresholds are calculated for each attribute option and added up. If an option stops reporting or reports irregularly, outliers in the total can be missed for up to {{window}}. View the outlier indicators by attribute option to see them.',
                 {
                     combo: attributeCombo,
                     window: profile.text['§THRESHOLD_WINDOW§'],

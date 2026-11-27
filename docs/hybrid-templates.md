@@ -189,9 +189,10 @@ synthetic data and values computed independently.
   added to the others (probe: 243 instead of 118.5; an outlier of 200 was
   missed). The preview warns for every data set with a non-default
   attribute combination. Viewing the outlier indicators by attribute
-  option (category as dimension or filter) gives exact results on
-  2.41.11, but no values at all on 2.42.7.1 and 2.43.2.1, so the warning
-  does not suggest it.
+  option (category as dimension or filter) finds such outliers; tested on
+  2.41.11, 2.42.7.1 and 2.43.2.1. On 2.42+, a new attribute category gets
+  an analytics column only after a cache clear (or restart) followed by an
+  analytics run; until then per-option queries return nothing.
 - **Updating 1.0.x configurations.** `src/lib/upgrade.ts` regenerates the
   indicators from the templates with the stored placeholder values and
   rewrites numerators, denominators and descriptions in place by UID.
