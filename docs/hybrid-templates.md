@@ -190,9 +190,11 @@ synthetic data and values computed independently.
   missed). The preview warns for every data set with a non-default
   attribute combination. Viewing the outlier indicators by attribute
   option (category as dimension or filter) finds such outliers; tested on
-  2.41.11, 2.42.7.1 and 2.43.2.1. On 2.42+, a new attribute category gets
-  an analytics column only after a cache clear (or restart) followed by an
-  analytics run; until then per-option queries return nothing.
+  2.41.11, 2.42.7.1 and 2.43.2.1. On 2.42+, a new attribute category can
+  take two analytics runs before it gets an analytics column: the first run
+  after creating it never added the column in our tests, even with a cache
+  clear just before; a cache clear followed by a second run did. Until then
+  per-option queries return nothing.
 - **Updating 1.0.x configurations.** `src/lib/upgrade.ts` regenerates the
   indicators from the templates with the stored placeholder values and
   rewrites numerators, denominators and descriptions in place by UID.
@@ -311,9 +313,9 @@ Concretely:
   harness (Sierra Leone, 5 configurations): 2.42.7.1 with Doris gives the
   same values as PostgreSQL, also per attribute option; 2.43.2.1 with Doris
   returns HTTP 500 (Doris SQL syntax error) for every subExpression
-  indicator, and its analytics job failed. A new attribute category needs
-  a cache clear and an analytics run before Doris has its column (HTTP 500
-  "Unknown column" until then; PostgreSQL returns no rows).
+  indicator, and its analytics job failed. A new attribute category can take
+  two analytics runs before Doris has its column (HTTP 500 "Unknown
+  column" until then; PostgreSQL returns no rows).
 - **Modified-Z degeneracy:** a facility whose 12 window values are all
   identical has MAD = 0, so any increase is flagged. This is inherent to
   the method (the built-in DHIS2 outlier tools share it); the mean+SD
