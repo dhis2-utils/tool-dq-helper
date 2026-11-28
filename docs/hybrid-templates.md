@@ -307,7 +307,13 @@ Concretely:
   quarters and years; for annual reviews built on it, V2 gives blanks.
 - **Doris analytics backend:** subExpression indicators generated
   PostgreSQL-specific SQL ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793));
-  fixed in 2.42.7.1 and 2.43.3. Not tested with this tool.
+  fixed in 2.42.7.1 and 2.43.3. Tested 28 November 2026 with the real-data
+  harness (Sierra Leone, 5 configurations): 2.42.7.1 with Doris gives the
+  same values as PostgreSQL, also per attribute option; 2.43.2.1 with Doris
+  returns HTTP 500 (Doris SQL syntax error) for every subExpression
+  indicator, and its analytics job failed. A new attribute category needs
+  a cache clear and an analytics run before Doris has its column (HTTP 500
+  "Unknown column" until then; PostgreSQL returns no rows).
 - **Modified-Z degeneracy:** a facility whose 12 window values are all
   identical has MAD = 0, so any increase is flagged. This is inherent to
   the method (the built-in DHIS2 outlier tools share it); the mean+SD
