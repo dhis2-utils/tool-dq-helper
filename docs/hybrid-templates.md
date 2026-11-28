@@ -320,11 +320,13 @@ Concretely:
   identical has MAD = 0, so any increase is flagged. This is inherent to
   the method (the built-in DHIS2 outlier tools share it); the mean+SD
   method is the fallback for such series.
-- Query cost moves from a nightly job to analytics query time. For the
-  dashboard patterns this tool targets (monthly values, aggregate trends)
-  this is negligible; very large facility-level multi-month pivots of the
-  outlier indicators are the one pattern to watch (~seconds, not
-  sub-second, at 1,000+ facilities).
+- Query cost moves from a nightly job to analytics query time. Measured
+  on the ehr-meta hierarchy with 8,783 facilities and three years of
+  monthly data (2.42.7.1): national or province × 12 months under 1 s for
+  completeness and outliers, 5–10 s for consistency; facilities × 12
+  months 9–20 s for outliers and consistency (about 90,000 cells), under
+  1 s for completeness; threshold predictor about 67 s per data element
+  for 2 years.
 
 ## Validation trail
 
