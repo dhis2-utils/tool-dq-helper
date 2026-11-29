@@ -16,25 +16,25 @@
         "fix": "ultracite fix"
     },
     "dependencies": {
-        "@dhis2/app-runtime": "^3.17.3",
-        "@dhis2/ui": "^10.16.4",
+        "@dhis2/app-runtime": "^3.17.6",
+        "@dhis2/ui": "^10.22.0",
         "@tanstack/react-query": "^4.44.0",
         "react": "^18.3.1",
         "react-dom": "^18.3.1",
-        "react-router-dom": "^7.18.1"
+        "react-router-dom": "^7.18.7"
     },
     "devDependencies": {
         "@dhis2/api-types": "43.0.0-beta.daa0d8e",
-        "@dhis2/cli-app-scripts": "12.11.3",
+        "@dhis2/cli-app-scripts": "12.11.9",
         "@dhis2/config-prettier": "^0.4.0",
         "@types/jest": "^30.0.0",
-        "@types/node": "^22.20.1",
-        "@types/react": "^18.3.31",
+        "@types/node": "^22.20.7",
+        "@types/react": "^18.3.32",
         "@types/react-dom": "^18.3.7",
         "oxfmt": "^0.71.0",
         "oxlint": "^1.95.0",
         "typescript": "^5.9.3",
         "ultracite": "8.0.1",
-        "vite": "^7.3.0"
+        "vite": "^7.3.8"
     }
 }

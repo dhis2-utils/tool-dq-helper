@@ -2,7 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## 1.1.0 — 2026-11-26
+## Unreleased
+
+### Security
+
+- Dependencies updated: `@dhis2/cli-app-scripts` 12.11.9, `@dhis2/ui` 10.22, `@dhis2/app-runtime`
+  3.17.6, `react-router-dom` 7.18.7 (fixes a high-severity advisory in react-router), vite 7.3.8.
+- pnpm overrides for patched versions of `form-data` 2.x, `qs` 6.x and `loader-utils` 1.x, used by
+  the build tooling.
+- `pnpm audit`: 127 advisories before, 57 after. All remaining ones are in the build tooling of
+  `@dhis2/cli-app-scripts` and need major updates there, except one moderate i18next advisory
+  through `@dhis2/d2-i18n`, which pins i18next 10 in its newest release.
+
+## 1.1.0 — 2026-11-29
 
 ### Added
 

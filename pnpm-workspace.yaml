@@ -26,3 +26,11 @@ onlyBuiltDependencies:
     - '@dhis2/cli-helpers-engine'
     - core-js-pure
     - esbuild
+
+# Security fixes for transitive dependencies of @dhis2/cli-app-scripts, only where a patched
+# version exists in the same major version (pnpm audit, 2026-11-29). The rest needs a major
+# update inside cli-app-scripts and is left to its maintainers.
+overrides:
+    'form-data@>=2.0.0 <2.5.6': '^2.5.6'
+    'qs@>=6.0.0 <6.16.0': '^6.16.0'
+    'loader-utils@>=1.0.0 <1.4.2': '^1.4.2'
