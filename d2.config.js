@@ -2,7 +2,7 @@
 const config = {
     type: 'app',
     name: 'tool-dq-helper',
-    title: 'DQ Metrics Configuration Tool',
+    title: 'Data Quality Configuration Tool',
     description:
         'Tool for system administrators to configure data quality metrics metadata (outliers, consistency, completeness).',
     minDHIS2Version: '2.41',

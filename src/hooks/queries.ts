@@ -4,8 +4,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useApi } from './useApi'
 import { migrateBaseConfig } from '@/lib/initialise'
-import { assembleOverview, OverviewData } from '@/lib/overview'
-import { BaseConfig, StoreEntry } from '@/lib/types'
+import type { OverviewData } from '@/lib/overview'
+import { assembleOverview } from '@/lib/overview'
+import type { BaseConfig, StoreEntry } from '@/lib/types'
 
 interface BaseConfigState {
     initialised: boolean
@@ -52,7 +53,7 @@ export const useDataSets = () => {
         queryFn: async () => {
             const result = await api.get<{ dataSets: DataSetListItem[] }>(
                 'dataSets',
-                { fields: 'id,displayName', paging: false }
+                { fields: 'id,displayName,periodType', paging: false }
             )
             return [...result.dataSets].sort((a, b) =>
                 a.displayName.localeCompare(b.displayName)

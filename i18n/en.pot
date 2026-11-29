@@ -5,8 +5,8 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1)\n"
-"POT-Creation-Date: 2026-09-15T13:17:16.814Z\n"
-"PO-Revision-Date: 2026-09-15T13:17:16.814Z\n"
+"POT-Creation-Date: 2026-11-27T17:40:41.512Z\n"
+"PO-Revision-Date: 2026-11-27T17:40:41.513Z\n"
 
 msgid "Add new"
 msgstr "Add new"
@@ -105,6 +105,56 @@ msgstr "Completeness"
 msgid "Threshold must be between {{min}} and {{max}}."
 msgstr "Threshold must be between {{min}} and {{max}}."
 
+msgid ""
+"The data set has the period type {{periodType}}. The tool supports only "
+"monthly and quarterly data sets."
+msgstr ""
+"The data set has the period type {{periodType}}. The tool supports only "
+"monthly and quarterly data sets."
+
+msgid ""
+"The data set has the attribute combination {{- combo}}. Outlier thresholds "
+"are calculated for each attribute option and added up. If an option stops "
+"reporting or reports irregularly, outliers in the total can be missed for "
+"up to {{window}}. View the outlier indicators by attribute option to see "
+"them."
+msgstr ""
+"The data set has the attribute combination {{- combo}}. Outlier thresholds "
+"are calculated for each attribute option and added up. If an option stops "
+"reporting or reports irregularly, outliers in the total can be missed for "
+"up to {{window}}. View the outlier indicators by attribute option to see "
+"them."
+
+msgid "Metadata import"
+msgstr "Metadata import"
+
+msgid "Add to groups"
+msgstr "Add to groups"
+
+msgid "Save configuration"
+msgstr "Save configuration"
+
+msgid "Outlier"
+msgstr "Outlier"
+
+msgid "Add to data element group"
+msgstr "Add to data element group"
+
+msgid "Add to indicator group"
+msgstr "Add to indicator group"
+
+msgid "Add to general predictor group"
+msgstr "Add to general predictor group"
+
+msgid "Add to threshold predictor group"
+msgstr "Add to threshold predictor group"
+
+msgid "Add to analysis predictor group"
+msgstr "Add to analysis predictor group"
+
+msgid "Add to consistency predictor group"
+msgstr "Add to consistency predictor group"
+
 msgid "Excluding outliers (data element)"
 msgstr "Excluding outliers (data element)"
 
@@ -171,27 +221,6 @@ msgstr "Reported any disaggregation (predictor)"
 msgid "Completeness any disaggregation (%)"
 msgstr "Completeness any disaggregation (%)"
 
-msgid " — from data set override"
-msgstr " — from data set override"
-
-msgid "1 name/shortName conflict found — highlighted in preview."
-msgstr "1 name/shortName conflict found — highlighted in preview."
-
-msgid "{{total}} name/shortName conflicts found — highlighted in preview."
-msgstr "{{total}} name/shortName conflicts found — highlighted in preview."
-
-msgid "Failed to preview configuration ({{- message}})"
-msgstr "Failed to preview configuration ({{- message}})"
-
-msgid "Import failed ({{- message}})"
-msgstr "Import failed ({{- message}})"
-
-msgid "Configure data quality metadata"
-msgstr "Configure data quality metadata"
-
-msgid "All fields are required. Select a data set to begin."
-msgstr "All fields are required. Select a data set to begin."
-
 msgid "Data set"
 msgstr "Data set"
 
@@ -200,6 +229,13 @@ msgstr "No data sets match the filter"
 
 msgid "Failed to load data sets ({{- message}})"
 msgstr "Failed to load data sets ({{- message}})"
+
+msgid ""
+"Only monthly and quarterly data sets are supported. Other data sets are "
+"disabled."
+msgstr ""
+"Only monthly and quarterly data sets are supported. Other data sets are "
+"disabled."
 
 msgid "Data element"
 msgstr "Data element"
@@ -217,6 +253,9 @@ msgstr ""
 "Only numeric data elements are listed. Data elements that are already "
 "configured are disabled."
 
+msgid " — from data set override"
+msgstr " — from data set override"
+
 msgid "Disaggregation"
 msgstr "Disaggregation"
 
@@ -225,18 +264,6 @@ msgstr "No disaggregations match the filter"
 
 msgid "Total (all disaggregations combined)"
 msgstr "Total (all disaggregations combined)"
-
-msgid "Disaggregation completeness approach"
-msgstr "Disaggregation completeness approach"
-
-msgid "Use one category option combo as proxy"
-msgstr "Use one category option combo as proxy"
-
-msgid "Count as complete when any category option combo has a value"
-msgstr "Count as complete when any category option combo has a value"
-
-msgid "Disaggregation to use as proxy"
-msgstr "Disaggregation to use as proxy"
 
 msgid "Organisation unit level"
 msgstr "Organisation unit level"
@@ -249,6 +276,18 @@ msgstr "Failed to load organisation unit levels ({{- message}})"
 
 msgid " (not assigned to data set)"
 msgstr " (not assigned to data set)"
+
+msgid "Disaggregation completeness approach"
+msgstr "Disaggregation completeness approach"
+
+msgid "Use one category option combo as proxy"
+msgstr "Use one category option combo as proxy"
+
+msgid "Count as complete when any category option combo has a value"
+msgstr "Count as complete when any category option combo has a value"
+
+msgid "Disaggregation to use as proxy"
+msgstr "Disaggregation to use as proxy"
 
 msgid "Outlier detection method"
 msgstr "Outlier detection method"
@@ -285,6 +324,24 @@ msgstr "Confirm import"
 
 msgid "Configure data quality metrics metadata for '{{- name}}'?"
 msgstr "Configure data quality metrics metadata for '{{- name}}'?"
+
+msgid "1 name/shortName conflict found — highlighted in preview."
+msgstr "1 name/shortName conflict found — highlighted in preview."
+
+msgid "{{total}} name/shortName conflicts found — highlighted in preview."
+msgstr "{{total}} name/shortName conflicts found — highlighted in preview."
+
+msgid "Failed to preview configuration ({{- message}})"
+msgstr "Failed to preview configuration ({{- message}})"
+
+msgid "Import failed ({{- message}})"
+msgstr "Import failed ({{- message}})"
+
+msgid "Configure data quality metadata"
+msgstr "Configure data quality metadata"
+
+msgid "All fields are required. Select a data set to begin."
+msgstr "All fields are required. Select a data set to begin."
 
 msgid "Identifies values that deviate significantly from the average"
 msgstr "Identifies values that deviate significantly from the average"
@@ -329,6 +386,9 @@ msgstr "Outliers ({{- desc}})"
 msgid "Outliers ({{- sd}} SD)"
 msgstr "Outliers ({{- sd}} SD)"
 
+msgid "Hide details"
+msgstr "Hide details"
+
 msgid "Show details"
 msgstr "Show details"
 
@@ -343,6 +403,9 @@ msgstr "Standard deviations"
 
 msgid "Org unit level"
 msgstr "Org unit level"
+
+msgid "Period type"
+msgstr "Period type"
 
 msgid "Type"
 msgstr "Type"
@@ -366,11 +429,37 @@ msgstr ""
 "To change data element or org unit level, remove and re-create the "
 "configuration."
 
+msgid "Update expressions"
+msgstr "Update expressions"
+
+msgid "Update the indicator expressions of '{{- name}}' to the current version?"
+msgstr "Update the indicator expressions of '{{- name}}' to the current version?"
+
+msgid ""
+"The indicators keep their names and IDs, so charts and dashboards keep "
+"working. Values in the period type of the data set do not change. In longer "
+"periods, completeness becomes correct and the other metrics show no value "
+"instead of a wrong one."
+msgstr ""
+"The indicators keep their names and IDs, so charts and dashboards keep "
+"working. Values in the period type of the data set do not change. In longer "
+"periods, completeness becomes correct and the other metrics show no value "
+"instead of a wrong one."
+
+msgid "Update"
+msgstr "Update"
+
 msgid "Outlier threshold updated to {{- value}}."
 msgstr "Outlier threshold updated to {{- value}}."
 
 msgid "Failed to update threshold ({{- message}})"
 msgstr "Failed to update threshold ({{- message}})"
+
+msgid "Expressions updated for '{{- name}}'."
+msgstr "Expressions updated for '{{- name}}'."
+
+msgid "Failed to update expressions ({{- message}})"
+msgstr "Failed to update expressions ({{- message}})"
 
 msgid "Failed to remove configuration ({{- message}})"
 msgstr "Failed to remove configuration ({{- message}})"
@@ -398,6 +487,16 @@ msgstr "Edit"
 
 msgid "Remove"
 msgstr "Remove"
+
+msgid ""
+"Created with an earlier version. Its indicators give wrong values in "
+"quarterly and yearly layouts."
+msgstr ""
+"Created with an earlier version. Its indicators give wrong values in "
+"quarterly and yearly layouts."
+
+msgid "Expressions outdated"
+msgstr "Expressions outdated"
 
 msgid "⚠ 1 missing metadata"
 msgstr "⚠ 1 missing metadata"
@@ -427,7 +526,7 @@ msgstr ""
 
 msgctxt "Application title"
 msgid "__MANIFEST_APP_TITLE"
-msgstr "DQ Metrics Configuration Tool"
+msgstr "Data Quality Configuration Tool"
 
 msgctxt "Application description"
 msgid "__MANIFEST_APP_DESCRIPTION"

@@ -1,7 +1,9 @@
 // Removal of a configuration: dataStore + group membership cleanup, and
 // optional deletion of the generated metadata guarded by four safety
 // gates (ownership, edit-time, template match, dry-run references).
-import { D2Api, errorMessage } from './api'
+import type { D2Api } from './api'
+import { errorMessage } from './api'
+import { editTimes } from './edits'
 import { removeFromGroup } from './importer'
 import {
     CHECK_TYPES,
@@ -12,7 +14,7 @@ import {
     labelForPlaceholder,
     templateToRegex,
 } from './labels'
-import {
+import type {
     BaseConfig,
     CheckType,
     MetadataKind,
@@ -142,20 +144,26 @@ const fetchOwnedIds = async (
         config.predictorGroupConsistency,
     ].filter(Boolean)
     const uniquePredictorGroupIds = [...new Set(predictorGroupIds)]
-    for (const groupId of uniquePredictorGroupIds) {
-        try {
-            const pdGroup = await api.get<{ predictors?: { id: string }[] }>(
-                `predictorGroups/${groupId}`,
-                { fields: 'predictors[id]', paging: false }
-            )
-            for (const member of pdGroup.predictors || []) {
-                owned.predictor.add(member.id)
-            }
-        } catch (error) {
-            console.warn(
-                'fetchOwnedIds: failed to fetch predictorGroup ' + groupId,
-                error
-            )
+    const pdGroups = await Promise.all(
+        uniquePredictorGroupIds.map((groupId) =>
+            api
+                .get<{ predictors?: { id: string }[] }>(
+                    `predictorGroups/${groupId}`,
+                    { fields: 'predictors[id]', paging: false }
+                )
+                .catch((error: unknown) => {
+                    console.warn(
+                        'fetchOwnedIds: failed to fetch predictorGroup ' +
+                            groupId,
+                        error
+                    )
+                    return { predictors: [] }
+                })
+        )
+    )
+    for (const pdGroup of pdGroups) {
+        for (const member of pdGroup.predictors || []) {
+            owned.predictor.add(member.id)
         }
     }
 
@@ -163,136 +171,174 @@ const fetchOwnedIds = async (
 }
 
 /**
- * Evaluate one check type's candidates against all four safety gates.
+ * Evaluate one check type's candidates against the safety gates.
  */
 interface EvaluationSpec {
     candidates: Candidate[]
     ownedIds: Record<MetadataKind, Set<string>>
     templateMap: ReturnType<typeof collectTemplateEntries>
-    // When the app itself last modified this check's metadata (threshold
-    // edits) — such modifications must not trip the edit-time gate
-    editedAt?: string
+    // When the app itself modified this check's metadata (threshold edits,
+    // expression updates) — such modifications must not trip the edit-time
+    // gate
+    editTimes: string[]
 }
 
-const evaluateCheckForDeletion = async (
+type FetchedByKind = Partial<
+    Record<MetadataKind, Record<string, MetadataObject>>
+>
+
+/** Gate 1: Ownership - each candidate must be in the app-managed group. */
+const ownershipFailures = (
+    candidates: Candidate[],
+    ownedIds: Record<MetadataKind, Set<string>>
+): GateFailure[] =>
+    candidates
+        .filter((candidate) => !ownedIds[candidate.kind]?.has(candidate.id))
+        .map((candidate) => ({ ...candidate, reason: 'not owned by app' }))
+
+/**
+ * Batch-fetch the candidates for gates 2 and 3. Predictor descriptions
+ * live in generator.description, not top-level. Candidates deleted
+ * out-of-band fail the gate.
+ */
+const fetchCandidates = async (
     api: D2Api,
-    spec: EvaluationSpec
-): Promise<CheckEvaluation> => {
-    const { candidates, ownedIds, templateMap, editedAt } = spec
-    const failures: GateFailure[] = []
-
-    // Gate 1: Ownership — each candidate must be in the app-managed group
-    for (const candidate of candidates) {
-        if (!ownedIds[candidate.kind]?.has(candidate.id)) {
-            failures.push({ ...candidate, reason: 'not owned by app' })
-        }
-    }
-    if (failures.length > 0) {
-        return { ok: false, failures, candidates }
-    }
-
-    // Gate 2: Edit-time — batch-fetch items, require lastUpdated within
-    // 5s of created (i.e. never modified after the import created them).
-    // Predictor descriptions live in generator.description, not top-level.
+    candidates: Candidate[]
+): Promise<{ fetchedByKind: FetchedByKind; failures: GateFailure[] }> => {
     const fieldsByKind: Record<MetadataKind, string> = {
         dataElement: 'id,name,description,created,lastUpdated',
         predictor: 'id,name,generator[description],created,lastUpdated',
         indicator: 'id,name,description,created,lastUpdated',
     }
-    const fetchedByKind: Partial<
-        Record<MetadataKind, Record<string, MetadataObject>>
-    > = {}
     const kindsPresent = [...new Set(candidates.map((c) => c.kind))]
-    for (const kind of kindsPresent) {
-        const ids = candidates
+    const idsOfKind = (kind: MetadataKind): string[] =>
+        candidates
             .filter((candidate) => candidate.kind === kind)
             .map((candidate) => candidate.id)
-        const endpoint = ENDPOINT_BY_KIND[kind]
-        const result = await api.get<Record<string, MetadataObject[]>>(
-            endpoint,
-            {
-                filter: `id:in:[${ids.join(',')}]`,
+    const results = await Promise.all(
+        kindsPresent.map((kind) =>
+            api.get<Record<string, MetadataObject[]>>(ENDPOINT_BY_KIND[kind], {
+                filter: `id:in:[${idsOfKind(kind).join(',')}]`,
                 fields: fieldsByKind[kind],
                 paging: false,
-            }
+            })
         )
+    )
+    const fetchedByKind: FetchedByKind = {}
+    for (const [index, kind] of kindsPresent.entries()) {
         const itemMap: Record<string, MetadataObject> = {}
-        for (const item of result[endpoint] || []) {
+        for (const item of results[index][ENDPOINT_BY_KIND[kind]] || []) {
             itemMap[item.id] = item
         }
         fetchedByKind[kind] = itemMap
+    }
+    const failures = candidates
+        .filter((candidate) => !fetchedByKind[candidate.kind]?.[candidate.id])
+        .map((candidate) => ({ ...candidate, reason: 'no longer exists' }))
+    return { fetchedByKind, failures }
+}
 
-        // Items deleted out-of-band fail the gate
-        for (const id of ids) {
-            if (!itemMap[id]) {
-                const missing = candidates.find(
-                    (candidate) => candidate.id === id
-                ) as Candidate
-                failures.push({ ...missing, reason: 'no longer exists' })
-            }
-        }
-    }
-    if (failures.length > 0) {
-        return { ok: false, failures, candidates }
-    }
+/**
+ * Gate 2: Edit-time - lastUpdated within 5 s of created (never modified
+ * after the import created it), or close to one of the app's own edits.
+ */
+const editTimeFailures = (
+    candidates: Candidate[],
+    fetchedByKind: FetchedByKind,
+    appEditTimes: string[]
+): GateFailure[] => {
+    const appEdits = appEditTimes.map((time) => new Date(time).getTime())
+    return candidates
+        .filter((candidate) => {
+            const item = (fetchedByKind[candidate.kind] || {})[candidate.id]
+            const created = new Date(item.created as string).getTime()
+            const lastUpdated = new Date(item.lastUpdated as string).getTime()
+            const untouchedSinceImport = lastUpdated - created < 5000
+            // Threshold edits made by this app update the metadata too; the
+            // dataStore records when, so accept a lastUpdated near that time.
+            // Renames outside the app are still caught by the template gate.
+            const editedByApp = appEdits.some(
+                (time) => Math.abs(lastUpdated - time) < 60_000
+            )
+            return !untouchedSinceImport && !editedByApp
+        })
+        .map((candidate) => ({
+            ...candidate,
+            reason: 'modified after creation',
+        }))
+}
 
-    const editedAtTime = editedAt ? new Date(editedAt).getTime() : null
-    for (const candidate of candidates) {
-        const item = (fetchedByKind[candidate.kind] || {})[candidate.id]
-        const created = new Date(item.created as string).getTime()
-        const lastUpdated = new Date(item.lastUpdated as string).getTime()
-        const untouchedSinceImport = lastUpdated - created < 5000
-        // Threshold edits made by this app update the metadata too; the
-        // dataStore records when, so accept a lastUpdated near that time.
-        // Renames outside the app are still caught by the template gate.
-        const editedByApp =
-            editedAtTime !== null &&
-            Math.abs(lastUpdated - editedAtTime) < 60_000
-        if (!untouchedSinceImport && !editedByApp) {
-            failures.push({ ...candidate, reason: 'modified after creation' })
-        }
+/** Why one candidate fails the template gate, or null if it passes. */
+const templateMismatch = (
+    candidate: Candidate,
+    item: MetadataObject,
+    template: ReturnType<typeof collectTemplateEntries>[string] | undefined
+): string | null => {
+    if (!template || !template.name) {
+        return 'no template found for placeholder'
     }
-    if (failures.length > 0) {
-        return { ok: false, failures, candidates }
+    if (!templateToRegex(template.name).test(item.name || '')) {
+        return 'name no longer matches template'
     }
+    if (!template.description) {
+        return null
+    }
+    const currentDescription =
+        candidate.kind === 'predictor'
+            ? item.generator?.description || ''
+            : item.description || ''
+    return templateToRegex(template.description).test(currentDescription)
+        ? null
+        : 'description no longer matches template'
+}
 
-    // Gate 3: Template match — name and description must still match the
-    // template the object was generated from.
-    const templateMapEntries = templateMap
-    for (const candidate of candidates) {
-        const item = (fetchedByKind[candidate.kind] || {})[candidate.id]
-        const template = templateMapEntries[candidate.placeholderKey]
-        if (!template || !template.name) {
-            failures.push({
-                ...candidate,
-                reason: 'no template found for placeholder',
-            })
-            continue
-        }
-        const nameRegex = templateToRegex(template.name)
-        if (!nameRegex.test(item.name || '')) {
-            failures.push({
-                ...candidate,
-                reason: 'name no longer matches template',
-            })
-            continue
-        }
-        if (template.description) {
-            const currentDescription =
-                candidate.kind === 'predictor'
-                    ? item.generator?.description || ''
-                    : item.description || ''
-            const descriptionRegex = templateToRegex(template.description)
-            if (!descriptionRegex.test(currentDescription)) {
-                failures.push({
-                    ...candidate,
-                    reason: 'description no longer matches template',
-                })
-            }
-        }
+/**
+ * Gate 3: Template match - name and description must still match the
+ * template the object was generated from.
+ */
+const templateFailures = (
+    candidates: Candidate[],
+    fetchedByKind: FetchedByKind,
+    templateMap: ReturnType<typeof collectTemplateEntries>
+): GateFailure[] =>
+    candidates.flatMap((candidate) => {
+        const reason = templateMismatch(
+            candidate,
+            (fetchedByKind[candidate.kind] || {})[candidate.id],
+            templateMap[candidate.placeholderKey]
+        )
+        return reason ? [{ ...candidate, reason }] : []
+    })
+
+const evaluateCheckForDeletion = async (
+    api: D2Api,
+    spec: EvaluationSpec
+): Promise<CheckEvaluation> => {
+    const { candidates, ownedIds, templateMap, editTimes: appEdits } = spec
+    const failed = (failures: GateFailure[]): CheckEvaluation => ({
+        ok: false,
+        failures,
+        candidates,
+    })
+
+    const notOwned = ownershipFailures(candidates, ownedIds)
+    if (notOwned.length > 0) {
+        return failed(notOwned)
     }
-    if (failures.length > 0) {
-        return { ok: false, failures, candidates }
+    const { fetchedByKind, failures: missing } = await fetchCandidates(
+        api,
+        candidates
+    )
+    if (missing.length > 0) {
+        return failed(missing)
+    }
+    const edited = editTimeFailures(candidates, fetchedByKind, appEdits)
+    if (edited.length > 0) {
+        return failed(edited)
+    }
+    const mismatched = templateFailures(candidates, fetchedByKind, templateMap)
+    if (mismatched.length > 0) {
+        return failed(mismatched)
     }
 
     // NOTE: earlier versions had a fourth gate — a DELETE import with
@@ -304,7 +350,7 @@ const evaluateCheckForDeletion = async (
     // object makes its delete request fail atomically, which is reported
     // to the user as "delete failed".
 
-    return { ok: failures.length === 0, failures, candidates }
+    return { ok: true, failures: [], candidates }
 }
 
 const configIds = (config: PlaceholderConfig, keys: string[]): string[] =>
@@ -328,95 +374,89 @@ export interface DeleteRequest {
     alsoDeleteMetadata: boolean
 }
 
-export const deleteConfiguration = async (
+interface FoundEntries {
+    outlierEntry?: StoreEntry
+    consistencyEntry?: StoreEntry
+    completenessEntry?: StoreEntry
+}
+
+type CheckResults = Partial<Record<CheckType, CheckEvaluation>>
+
+/** Run the safety gates for every check that has metadata. */
+const evaluateGates = async (
     api: D2Api,
-    request: DeleteRequest
-): Promise<DeleteOutcome> => {
-    const { baseConfig, deId, deName, alsoDeleteMetadata } = request
-    const outliers = await api.get<StoreEntry[]>('dataStore/dqConfig/outliers')
-    const consistency = await api.get<StoreEntry[]>(
-        'dataStore/dqConfig/consistency'
-    )
-    const completeness = await api.get<StoreEntry[]>(
-        'dataStore/dqConfig/completeness'
-    )
-
-    const deIdBase = deId.split('.')[0]
-
-    const outlierEntry = outliers.find((item) => Object.keys(item)[0] === deId)
-    const consistencyEntry = consistency.find(
-        (item) => Object.keys(item)[0] === deId
-    )
-    // Completeness — dual match: overview cards are normalised to the bare
-    // DE id, so a bare deId must still match entries stored under an
-    // operand id (deId.cocId) and vice versa.
-    const completenessEntry = completeness.find((item) => {
-        const key = Object.keys(item)[0]
-        return key === deId || key.split('.')[0] === deIdBase
+    request: DeleteRequest,
+    entries: FoundEntries
+): Promise<CheckResults> => {
+    const { baseConfig, deId } = request
+    const { outlierEntry, consistencyEntry, completenessEntry } = entries
+    const candidateSets = buildCandidateSets({
+        outlierEntry,
+        consistencyEntry,
+        completenessEntry,
+        deId,
     })
+    const ownedIds = await fetchOwnedIds(api, baseConfig)
+    const templateMap = collectTemplateEntries()
+    const completenessKey = completenessEntry
+        ? Object.keys(completenessEntry)[0]
+        : deId
+    const editTimesByCheck: Record<CheckType, string[]> = {
+        outliers: editTimes(outlierEntry?.[deId]),
+        consistency: editTimes(consistencyEntry?.[deId]),
+        completeness: editTimes(completenessEntry?.[completenessKey]),
+    }
 
-    // --- Metadata-deletion safety gates ---
-    // These MUST be evaluated before the group-membership cleanup below:
-    // the ownership gate checks membership of the app-managed groups,
-    // which the cleanup removes. (Evaluating after the cleanup made the
-    // ownership gate always fail — a bug in the pre-platform tool.)
-    const perCheckResults: Partial<Record<CheckType, CheckEvaluation>> = {}
-    if (alsoDeleteMetadata) {
-        const candidateSets = buildCandidateSets({
-            outlierEntry,
-            consistencyEntry,
-            completenessEntry,
-            deId,
-        })
-        const ownedIds = await fetchOwnedIds(api, baseConfig)
-        const templateMap = collectTemplateEntries()
-        const completenessKey = completenessEntry
-            ? Object.keys(completenessEntry)[0]
-            : deId
-        const editedAtByCheck: Partial<Record<CheckType, string>> = {
-            outliers: outlierEntry?.[deId]?.editedAt as string | undefined,
-            consistency: consistencyEntry?.[deId]?.editedAt as
-                | string
-                | undefined,
-            completeness: completenessEntry?.[completenessKey]?.editedAt as
-                | string
-                | undefined,
-        }
-
-        for (const checkType of CHECK_TYPES) {
-            const candidates = candidateSets[checkType]
-            if (!candidates) {
-                continue
-            }
-            try {
-                perCheckResults[checkType] = await evaluateCheckForDeletion(
-                    api,
+    const evaluate = async (
+        checkType: CheckType,
+        candidates: Candidate[]
+    ): Promise<CheckEvaluation> => {
+        try {
+            return await evaluateCheckForDeletion(api, {
+                candidates,
+                ownedIds,
+                templateMap,
+                editTimes: editTimesByCheck[checkType],
+            })
+        } catch (evalError) {
+            return {
+                ok: false,
+                failures: [
                     {
-                        candidates,
-                        ownedIds,
-                        templateMap,
-                        editedAt: editedAtByCheck[checkType],
-                    }
-                )
-            } catch (evalError) {
-                perCheckResults[checkType] = {
-                    ok: false,
-                    failures: [
-                        {
-                            id: 'N/A',
-                            placeholderKey: 'N/A',
-                            kind: 'dataElement',
-                            reason:
-                                'evaluation error: ' + errorMessage(evalError),
-                        },
-                    ],
-                    candidates,
-                }
+                        id: 'N/A',
+                        placeholderKey: 'N/A',
+                        kind: 'dataElement',
+                        reason: 'evaluation error: ' + errorMessage(evalError),
+                    },
+                ],
+                candidates,
             }
         }
     }
+    // The gates only read, so the checks are evaluated in parallel.
+    const checkTypes = CHECK_TYPES.filter(
+        (checkType) => candidateSets[checkType]
+    )
+    const results = await Promise.all(
+        checkTypes.map((checkType) =>
+            evaluate(checkType, candidateSets[checkType] as Candidate[])
+        )
+    )
+    const perCheckResults: CheckResults = {}
+    checkTypes.forEach((checkType, index) => {
+        perCheckResults[checkType] = results[index]
+    })
+    return perCheckResults
+}
 
-    // Remove the generated objects from the app-managed groups
+/** Remove the generated objects from the app-managed groups. */
+const removeGroupMemberships = async (
+    api: D2Api,
+    request: DeleteRequest,
+    entries: FoundEntries
+): Promise<void> => {
+    const { baseConfig, deId } = request
+    const { outlierEntry, consistencyEntry, completenessEntry } = entries
     const removeIfAny = async (
         groupKind: 'dataElementGroups' | 'indicatorGroups' | 'predictorGroups',
         groupId: string,
@@ -510,28 +550,16 @@ export const deleteConfiguration = async (
             configIds(config, ['§IN_COMPL§', '§IN_COMPL_ANY§', '§IN_COMPL_V2§'])
         )
     }
+}
 
-    // Remove entries from the dataStore arrays
-    const newOutliers = outliers.filter((item) => Object.keys(item)[0] !== deId)
-    const newConsistency = consistency.filter(
-        (item) => Object.keys(item)[0] !== deId
-    )
-    const newCompleteness = completeness.filter((item) => {
-        const key = Object.keys(item)[0]
-        return !(key === deId || key.split('.')[0] === deIdBase)
-    })
-
-    await api.put('dataStore/dqConfig', 'outliers', newOutliers)
-    await api.put('dataStore/dqConfig', 'consistency', newConsistency)
-    await api.put('dataStore/dqConfig', 'completeness', newCompleteness)
-
-    if (!alsoDeleteMetadata) {
-        return {
-            message: `Configuration for '${deName}' removed successfully.`,
-            hasWarnings: false,
-        }
-    }
-
+/**
+ * Delete the metadata of every check where all gates passed, and record
+ * the outcome on its result.
+ */
+const deleteCheckedMetadata = async (
+    api: D2Api,
+    perCheckResults: CheckResults
+): Promise<void> => {
     // Real delete per check where all gates passed. Delete in dependency
     // order: indicators first (leaf objects), then predictors (reference
     // DEs as output), then data elements — otherwise DHIS2 rejects DE
@@ -559,6 +587,7 @@ export const deleteConfiguration = async (
                 continue
             }
             try {
+                // oxlint-disable-next-line no-await-in-loop -- deletes must run in deleteOrder and stop at the first failure
                 await api.post(
                     'metadata',
                     { [kind + 's']: idsForKind },
@@ -574,10 +603,10 @@ export const deleteConfiguration = async (
             result.deleteError = deleteFailReason
         }
     }
+}
 
-    // Dev inspection — full per-check detail on the browser console
-    console.log('perCheckResults:', perCheckResults)
-
+/** The message shown after a removal with metadata deletion. */
+const summarise = (perCheckResults: CheckResults): DeleteOutcome => {
     const summaryParts = ['Config removed.']
     let hasWarnings = false
     for (const checkType of CHECK_TYPES) {
@@ -610,4 +639,71 @@ export const deleteConfiguration = async (
     }
 
     return { message: summaryParts.join(' '), hasWarnings }
+}
+
+export const deleteConfiguration = async (
+    api: D2Api,
+    request: DeleteRequest
+): Promise<DeleteOutcome> => {
+    const { deId, deName, alsoDeleteMetadata } = request
+    const [outliers, consistency, completeness] = await Promise.all([
+        api.get<StoreEntry[]>('dataStore/dqConfig/outliers'),
+        api.get<StoreEntry[]>('dataStore/dqConfig/consistency'),
+        api.get<StoreEntry[]>('dataStore/dqConfig/completeness'),
+    ])
+
+    const deIdBase = deId.split('.')[0]
+
+    const entries: FoundEntries = {
+        outlierEntry: outliers.find((item) => Object.keys(item)[0] === deId),
+        consistencyEntry: consistency.find(
+            (item) => Object.keys(item)[0] === deId
+        ),
+        // Completeness — dual match: overview cards are normalised to the
+        // bare DE id, so a bare deId must still match entries stored under
+        // an operand id (deId.cocId) and vice versa.
+        completenessEntry: completeness.find((item) => {
+            const key = Object.keys(item)[0]
+            return key === deId || key.split('.')[0] === deIdBase
+        }),
+    }
+
+    // --- Metadata-deletion safety gates ---
+    // These MUST be evaluated before the group-membership cleanup below:
+    // the ownership gate checks membership of the app-managed groups,
+    // which the cleanup removes. (Evaluating after the cleanup made the
+    // ownership gate always fail — a bug in the pre-platform tool.)
+    const perCheckResults = alsoDeleteMetadata
+        ? await evaluateGates(api, request, entries)
+        : {}
+
+    await removeGroupMemberships(api, request, entries)
+
+    // Remove entries from the dataStore arrays
+    const newOutliers = outliers.filter((item) => Object.keys(item)[0] !== deId)
+    const newConsistency = consistency.filter(
+        (item) => Object.keys(item)[0] !== deId
+    )
+    const newCompleteness = completeness.filter((item) => {
+        const key = Object.keys(item)[0]
+        return !(key === deId || key.split('.')[0] === deIdBase)
+    })
+
+    await api.put('dataStore/dqConfig', 'outliers', newOutliers)
+    await api.put('dataStore/dqConfig', 'consistency', newConsistency)
+    await api.put('dataStore/dqConfig', 'completeness', newCompleteness)
+
+    if (!alsoDeleteMetadata) {
+        return {
+            message: `Configuration for '${deName}' removed successfully.`,
+            hasWarnings: false,
+        }
+    }
+
+    await deleteCheckedMetadata(api, perCheckResults)
+
+    // Dev inspection — full per-check detail on the browser console
+    console.log('perCheckResults:', perCheckResults)
+
+    return summarise(perCheckResults)
 }

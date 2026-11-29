@@ -181,7 +181,7 @@ if rep.get("status") not in ("OK", "SUCCESS"):
 # COCs for the Sex category combo
 api("POST", "maintenance/categoryOptionComboUpdate", ok=(200, 204))
 
-# give local_admin the OU tree (data capture + data view)
+# give the test user the OU tree (data capture + data view)
 me = get("me", fields="id")
 api("PATCH", f"users/{me['id']}", body={
     "organisationUnits": [{"id": OU_ROOT}],

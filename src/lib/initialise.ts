@@ -1,8 +1,8 @@
 // First-run initialisation: creates the admin user group, the metadata
 // groups the app manages, and the dqConfig dataStore namespace.
-import { D2Api } from './api'
+import type { D2Api } from './api'
 import { generateUids } from './configure'
-import { BaseConfig } from './types'
+import type { BaseConfig } from './types'
 
 interface Sharing {
     public: string

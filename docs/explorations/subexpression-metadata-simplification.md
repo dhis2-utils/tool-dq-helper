@@ -391,8 +391,8 @@ variant. A modified Z-score variant is possible but only via predictors
 
 ## 7b. Real-data validation (DHIS2 2.42.5.1 + Laos HMIS demo, 2026-07-17)
 
-Full-scale side-by-side validation on a broker instance (`agent-dq42`,
-http://localhost:9011, `local_admin`/`district`) seeded with the Laos HMIS
+Full-scale side-by-side validation on a disposable local instance
+seeded with the Laos HMIS
 demo — the same database family as implement.im/dqtest, including the
 original tool-generated DQ config and 2014-2025 data (~1,200 DPT reporters,
 266 malaria reporters, 18 ANC reporters at facility level).

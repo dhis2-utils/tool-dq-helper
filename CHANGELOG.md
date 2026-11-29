@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0 — 2026-11-26
+
+### Added
+
+- **Quarterly data sets.** Threshold from the previous 8 quarters,
+  consistency over the last 4 quarters. Monthly stays at 12 months for
+  both.
+- **Minimum history for outlier thresholds:** a facility gets a threshold only
+  when 6 of the previous 12 months (4 of 8 quarters) have a value. Thresholds
+  from fewer months flagged many normal values.
+- User docs: hints for converting configurations from before 1.0 by hand.
+- **Update expressions** on the Configuration tab, for configurations
+  created with 1.0.x. It rewrites the indicators in place; names and IDs
+  stay the same.
+- A warning in the preview for data sets with an attribute combination:
+  outlier thresholds are added up across attribute options.
+- The configuration details show the period type.
+
+### Changed
+
+- The app is now called **Data Quality Configuration Tool** in the DHIS2 app
+  menu (was "DQ Metrics Configuration Tool"). The app key is unchanged.
+- User documentation moved to `docs/user/`, following the
+  reference-tool-conventions layout, with new screenshots.
+- The end-to-end suite moved to `e2e/` and now follows the conventions'
+  `e2e/run.sh` contract (Python and Playwright).
+- CI and release workflows updated to the current reference-tool-conventions
+  templates.
+- **Correct or blank in longer periods.** Completeness now counts values
+  (`.aggregationType(COUNT)`) when there is at most one value per facility
+  and period, so it is correct in quarters and years, and for data sets
+  with an attribute combination. The other indicators, and completeness
+  for "any disaggregation", show no value in periods longer than the data
+  set's, instead of a wrong value. Values in the data set's period type
+  do not change.
+- Data sets with other period types, including weekly, are disabled in
+  the form. Before, the tool warned and generated monthly metadata.
+- The details toggle on a configuration reads **Hide details** while open.
+- Import steps are translatable; the data store step is now called
+  **Save configuration**.
+- Linting and formatting use Ultracite (Oxlint and Oxfmt) over the DHIS2
+  house style, following reference-tool-conventions.
+
+### Notes for upgrading from 1.0.x
+
+- Existing configurations keep working, and the tool can still edit and
+  remove them. The Configuration tab marks them **Expressions outdated**;
+  click **Update expressions** to get the new expressions.
+- After the update, quarterly and yearly charts of these indicators
+  change: completeness shows the correct value, the other indicators show
+  no value. Tell the users of such charts and dashboards.
+
 ## 1.0.1 — 2026-09-15
 
 ### Added

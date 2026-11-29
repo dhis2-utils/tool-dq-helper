@@ -28,20 +28,18 @@ import { Link } from 'react-router-dom'
 import styles from './OverviewPage.module.css'
 import { LoadingLayer } from '@/components/LoadingLayer'
 import { Panel } from '@/components/Panel'
-import {
-    ThresholdField,
-    OutlierMethod,
-    isValidThreshold,
-} from '@/components/ThresholdField'
+import type { OutlierMethod } from '@/components/ThresholdField'
+import { ThresholdField, isValidThreshold } from '@/components/ThresholdField'
 import { useOverview } from '@/hooks/queries'
 import { useApi } from '@/hooks/useApi'
 import { useAppAlerts } from '@/hooks/useAppAlerts'
 import { errorMessage } from '@/lib/api'
 import { deleteConfiguration } from '@/lib/deletion'
 import { CHECK_TYPES, checkTypeLabel, labelMapsByCheck } from '@/lib/labels'
-import { ConfiguredElement } from '@/lib/overview'
+import type { ConfiguredElement } from '@/lib/overview'
 import { updateOutlierThreshold } from '@/lib/threshold'
-import { BaseConfig, CheckType, PlaceholderConfig } from '@/lib/types'
+import type { BaseConfig, CheckType, PlaceholderConfig } from '@/lib/types'
+import { isOutdated, updateExpressions } from '@/lib/upgrade'
 
 const configChipLabel = (
     checkType: CheckType,
@@ -64,96 +62,117 @@ const ConfigDetails = ({
 }: {
     element: ConfiguredElement
     ouLevelNames: Record<string, string>
-}) => (
-    <details className={styles.details}>
-        <summary>{i18n.t('Show details')}</summary>
-        {CHECK_TYPES.filter((checkType) => element.configs[checkType]).map(
-            (checkType) => {
-                const config = element.configs[checkType] as PlaceholderConfig
-                const labelMap = labelMapsByCheck()[checkType]
-                const items = Object.keys(labelMap)
-                    .filter((placeholder) => config[placeholder])
-                    .map((placeholder) => ({
-                        type: labelMap[placeholder][0],
-                        label: labelMap[placeholder][1],
-                        id: config[placeholder] as string,
-                    }))
-                return (
-                    <div key={checkType} className={styles.configSection}>
-                        <h5>{checkTypeLabel(checkType)}</h5>
-                        <dl className={styles.settings}>
-                            <dt>{i18n.t('Data element ID')}</dt>
-                            <dd>
-                                <code>{element.id}</code>
-                            </dd>
-                            {config['§THRESHOLD_DESC§'] ? (
-                                <>
-                                    <dt>{i18n.t('Outlier threshold')}</dt>
-                                    <dd>{config['§THRESHOLD_DESC§']}</dd>
-                                </>
-                            ) : (
-                                config['§VAL_STDDEV§'] && (
+}) => {
+    const [open, setOpen] = useState(false)
+    return (
+        <details
+            className={styles.details}
+            onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
+            <summary>
+                {open ? i18n.t('Hide details') : i18n.t('Show details')}
+            </summary>
+            {CHECK_TYPES.filter((checkType) => element.configs[checkType]).map(
+                (checkType) => {
+                    const config = element.configs[
+                        checkType
+                    ] as PlaceholderConfig
+                    const labelMap = labelMapsByCheck()[checkType]
+                    const items = Object.keys(labelMap)
+                        .filter((placeholder) => config[placeholder])
+                        .map((placeholder) => ({
+                            type: labelMap[placeholder][0],
+                            label: labelMap[placeholder][1],
+                            id: config[placeholder] as string,
+                        }))
+                    return (
+                        <div key={checkType} className={styles.configSection}>
+                            <h5>{checkTypeLabel(checkType)}</h5>
+                            <dl className={styles.settings}>
+                                <dt>{i18n.t('Data element ID')}</dt>
+                                <dd>
+                                    <code>{element.id}</code>
+                                </dd>
+                                {config['§THRESHOLD_DESC§'] ? (
                                     <>
-                                        <dt>{i18n.t('Standard deviations')}</dt>
-                                        <dd>{config['§VAL_STDDEV§']}</dd>
+                                        <dt>{i18n.t('Outlier threshold')}</dt>
+                                        <dd>{config['§THRESHOLD_DESC§']}</dd>
                                     </>
-                                )
-                            )}
-                            {config['§OU_LEVEL§'] && (
-                                <>
-                                    <dt>{i18n.t('Org unit level')}</dt>
-                                    <dd>
-                                        {ouLevelNames[
-                                            config['§OU_LEVEL§'] as string
-                                        ] || config['§OU_LEVEL§']}
-                                    </dd>
-                                </>
-                            )}
-                            {config['§NAME_DS§'] && (
-                                <>
-                                    <dt>{i18n.t('Data set')}</dt>
-                                    <dd>{config['§NAME_DS§']}</dd>
-                                </>
-                            )}
-                        </dl>
-                        {items.length > 0 && (
-                            <DataTable className={styles.metadataTable}>
-                                <DataTableHead>
-                                    <DataTableRow>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('Type')}
-                                        </DataTableColumnHeader>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('Description')}
-                                        </DataTableColumnHeader>
-                                        <DataTableColumnHeader>
-                                            {i18n.t('UID')}
-                                        </DataTableColumnHeader>
-                                    </DataTableRow>
-                                </DataTableHead>
-                                <DataTableBody>
-                                    {items.map((item) => (
-                                        <DataTableRow key={item.id}>
-                                            <DataTableCell>
-                                                {item.type}
-                                            </DataTableCell>
-                                            <DataTableCell>
-                                                {item.label}
-                                            </DataTableCell>
-                                            <DataTableCell>
-                                                <code>{item.id}</code>
-                                            </DataTableCell>
+                                ) : (
+                                    config['§VAL_STDDEV§'] && (
+                                        <>
+                                            <dt>
+                                                {i18n.t('Standard deviations')}
+                                            </dt>
+                                            <dd>{config['§VAL_STDDEV§']}</dd>
+                                        </>
+                                    )
+                                )}
+                                {config['§OU_LEVEL§'] && (
+                                    <>
+                                        <dt>{i18n.t('Org unit level')}</dt>
+                                        <dd>
+                                            {ouLevelNames[
+                                                config['§OU_LEVEL§'] as string
+                                            ] || config['§OU_LEVEL§']}
+                                        </dd>
+                                    </>
+                                )}
+                                {config['§NAME_DS§'] && (
+                                    <>
+                                        <dt>{i18n.t('Data set')}</dt>
+                                        <dd>{config['§NAME_DS§']}</dd>
+                                    </>
+                                )}
+                                {checkType !== 'completeness' && (
+                                    <>
+                                        <dt>{i18n.t('Period type')}</dt>
+                                        <dd>
+                                            {config['§PERIOD_TYPE§'] ||
+                                                'Monthly'}
+                                        </dd>
+                                    </>
+                                )}
+                            </dl>
+                            {items.length > 0 && (
+                                <DataTable className={styles.metadataTable}>
+                                    <DataTableHead>
+                                        <DataTableRow>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('Type')}
+                                            </DataTableColumnHeader>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('Description')}
+                                            </DataTableColumnHeader>
+                                            <DataTableColumnHeader>
+                                                {i18n.t('UID')}
+                                            </DataTableColumnHeader>
                                         </DataTableRow>
-                                    ))}
-                                </DataTableBody>
-                            </DataTable>
-                        )}
-                    </div>
-                )
-            }
-        )}
-    </details>
-)
+                                    </DataTableHead>
+                                    <DataTableBody>
+                                        {items.map((item) => (
+                                            <DataTableRow key={item.id}>
+                                                <DataTableCell>
+                                                    {item.type}
+                                                </DataTableCell>
+                                                <DataTableCell>
+                                                    {item.label}
+                                                </DataTableCell>
+                                                <DataTableCell>
+                                                    <code>{item.id}</code>
+                                                </DataTableCell>
+                                            </DataTableRow>
+                                        ))}
+                                    </DataTableBody>
+                                </DataTable>
+                            )}
+                        </div>
+                    )
+                }
+            )}
+        </details>
+    )
+}
 
 const EditThresholdForm = ({
     currentSD,
@@ -210,6 +229,43 @@ const EditThresholdForm = ({
     )
 }
 
+const UpdateExpressionsModal = ({
+    name,
+    onCancel,
+    onConfirm,
+}: {
+    name: string
+    onCancel: () => void
+    onConfirm: () => void
+}) => (
+    <Modal position="middle" onClose={onCancel}>
+        <ModalTitle>{i18n.t('Update expressions')}</ModalTitle>
+        <ModalContent>
+            <p>
+                {i18n.t(
+                    "Update the indicator expressions of '{{- name}}' to the current version?",
+                    { name }
+                )}
+            </p>
+            <p>
+                {i18n.t(
+                    'The indicators keep their names and IDs, so charts and dashboards keep working. Values in the period type of the data set do not change. In longer periods, completeness becomes correct and the other metrics show no value instead of a wrong one.'
+                )}
+            </p>
+        </ModalContent>
+        <ModalActions>
+            <ButtonStrip end>
+                <Button secondary onClick={onCancel}>
+                    {i18n.t('Cancel')}
+                </Button>
+                <Button primary onClick={onConfirm}>
+                    {i18n.t('Update')}
+                </Button>
+            </ButtonStrip>
+        </ModalActions>
+    </Modal>
+)
+
 export const OverviewPage = ({
     baseConfig,
     active,
@@ -230,6 +286,10 @@ export const OverviewPage = ({
         name: string
     } | null>(null)
     const [alsoDeleteMetadata, setAlsoDeleteMetadata] = useState(false)
+    const [updating, setUpdating] = useState<{
+        id: string
+        name: string
+    } | null>(null)
     const [busy, setBusy] = useState(false)
 
     const refresh = async () => {
@@ -251,6 +311,30 @@ export const OverviewPage = ({
         } catch (error) {
             alerts.showError(
                 i18n.t('Failed to update threshold ({{- message}})', {
+                    message: errorMessage(error),
+                })
+            )
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    const onConfirmUpdate = async () => {
+        if (!updating) {
+            return
+        }
+        const { id, name } = updating
+        setUpdating(null)
+        setBusy(true)
+        try {
+            await updateExpressions(api, id)
+            alerts.showSuccess(
+                i18n.t("Expressions updated for '{{- name}}'.", { name })
+            )
+            await refresh()
+        } catch (error) {
+            alerts.showError(
+                i18n.t('Failed to update expressions ({{- message}})', {
                     message: errorMessage(error),
                 })
             )
@@ -345,6 +429,20 @@ export const OverviewPage = ({
                                 </div>
                             </div>
                             <div className={styles.cardActions}>
+                                {isOutdated(element.configs) && (
+                                    <Button
+                                        small
+                                        primary
+                                        onClick={() =>
+                                            setUpdating({
+                                                id: element.id,
+                                                name: element.name,
+                                            })
+                                        }
+                                    >
+                                        {i18n.t('Update expressions')}
+                                    </Button>
+                                )}
                                 {element.configs.outliers && (
                                     <Button
                                         small
@@ -389,6 +487,17 @@ export const OverviewPage = ({
                                     )}
                                 </Tag>
                             ))}
+                            {isOutdated(element.configs) && (
+                                <Tooltip
+                                    content={i18n.t(
+                                        'Created with an earlier version. Its indicators give wrong values in quarterly and yearly layouts.'
+                                    )}
+                                >
+                                    <Tag neutral>
+                                        {i18n.t('Expressions outdated')}
+                                    </Tag>
+                                </Tooltip>
+                            )}
                             {element.missing.length > 0 && (
                                 <Tooltip
                                     content={element.missing
@@ -490,6 +599,14 @@ export const OverviewPage = ({
                         </ButtonStrip>
                     </ModalActions>
                 </Modal>
+            )}
+
+            {updating && (
+                <UpdateExpressionsModal
+                    name={updating.name}
+                    onCancel={() => setUpdating(null)}
+                    onConfirm={onConfirmUpdate}
+                />
             )}
         </div>
     )

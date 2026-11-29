@@ -2,14 +2,19 @@
 // step): substitutes §PLACEHOLDER§ tokens in the templates, applies
 // sharing, and checks for name/shortName conflicts with existing
 // metadata.
-import { D2Api } from './api'
+import i18n from '@dhis2/d2-i18n'
+import type { D2Api } from './api'
+import type { CompletenessForm, PeriodProfile } from './templates'
 import {
+    COMPLETENESS_TEXT,
+    EXPR_VERSION,
+    periodProfile,
     templateHybridCompleteness,
     templateHybridConsistency,
     templateHybridOutlier,
     thresholdGenerator,
 } from './templates'
-import {
+import type {
     CheckImport,
     MetadataBundle,
     NamedRef,
@@ -170,20 +175,23 @@ const buildFromTemplate = async (
 }
 
 const truncated = (value: string, maxLength: number): string =>
-    value.length > maxLength ? value.substring(0, maxLength) : value
+    value.length > maxLength ? value.slice(0, maxLength) : value
 
 // Quirk preserved from the original tool: outlier shortNames over 34
 // chars are cut to 35 (not 34). Changing this would alter generated
 // shortNames vs metadata created by earlier versions, breaking the
 // pre-import conflict check for re-created configurations.
 const truncatedOutlierShortName = (value: string): string =>
-    value.length > 34 ? value.substring(0, 35) : value
+    value.length > 34 ? value.slice(0, 35) : value
 
 export type OutlierMethod = 'modZ' | 'sd'
 
 interface ConfigureInputs {
     dataElement: NamedRef // may be a data element or a data element operand
     dataSet: NamedRef
+    // the data set's period type, and the windows that go with it
+    periodType: string
+    profile: PeriodProfile
     ouLevelId: string
     outlierMethod: OutlierMethod
     threshold: string // the method's k value
@@ -197,13 +205,28 @@ interface SystemIds {
     cocDefaultId: string
 }
 
+/**
+ * The period type and the period wording, stored with the configuration
+ * so that it records which windows it uses. 1.0.x configurations have
+ * none of these keys and are monthly.
+ */
+const periodText = (inputs: ConfigureInputs): PlaceholderConfig => ({
+    '§PERIOD_TYPE§': inputs.periodType,
+    '§EXPR_VERSION§': EXPR_VERSION,
+    ...inputs.profile.text,
+})
+
 const configureOutlierMetadata = (
     api: D2Api,
     inputs: ConfigureInputs,
     ids: SystemIds
 ): Promise<CheckImport> => {
     const { inTypeId, inTypeNumberId, cocDefaultId } = ids
-    const generator = thresholdGenerator(inputs.outlierMethod, inputs.threshold)
+    const generator = thresholdGenerator(
+        inputs.outlierMethod,
+        inputs.threshold,
+        inputs.profile
+    )
     const methodValueKey =
         inputs.outlierMethod === 'modZ' ? '§VAL_MODZ§' : '§VAL_STDDEV§'
     const config: PlaceholderConfig = {
@@ -221,6 +244,7 @@ const configureOutlierMetadata = (
         '§IN_TYPE_NUM§': inTypeNumberId,
         '§OU_LEVEL§': inputs.ouLevelId,
         [methodValueKey]: inputs.threshold,
+        ...periodText(inputs),
         '§DE_THRESHOLD_V2§': false,
         '§PD_THRESHOLD_V2§': false,
         '§IN_OUTLIER_PROP_V2§': false,
@@ -228,7 +252,7 @@ const configureOutlierMetadata = (
         '§IN_OUTLIER_VAL_V2§': false,
     }
     return buildFromTemplate(api, {
-        template: templateHybridOutlier(),
+        template: templateHybridOutlier(inputs.profile, inputs.periodType),
         config,
         uidCount: 5,
         userGroupId: inputs.userGroupId,
@@ -245,10 +269,11 @@ const configureConsistencyMetadata = (
         '§SHORTNAME§': truncated(inputs.dataElement.shortName, 28),
         '§DE_SOURCE§': inputs.dataElement.id,
         '§IN_TYPE§': ids.inTypeId,
+        ...periodText(inputs),
         '§IN_CONS_PROP_V2§': false,
     }
     return buildFromTemplate(api, {
-        template: templateHybridConsistency(),
+        template: templateHybridConsistency(inputs.profile),
         config,
         uidCount: 1,
         userGroupId: inputs.userGroupId,
@@ -257,7 +282,7 @@ const configureConsistencyMetadata = (
 
 const configureCompletenessMetadata = (
     api: D2Api,
-    inputs: ConfigureInputs,
+    inputs: ConfigureInputs & { form: CompletenessForm },
     inTypeId: string
 ): Promise<CheckImport> => {
     const config: PlaceholderConfig = {
@@ -267,10 +292,12 @@ const configureCompletenessMetadata = (
         '§DE_SOURCE§': inputs.dataElement.id,
         '§DS_SOURCE§': inputs.dataSet.id,
         '§IN_TYPE§': inTypeId,
+        ...periodText(inputs),
+        ...COMPLETENESS_TEXT[inputs.form],
         '§IN_COMPL_V2§': false,
     }
     return buildFromTemplate(api, {
-        template: templateHybridCompleteness(),
+        template: templateHybridCompleteness(inputs.profile, inputs.form),
         config,
         uidCount: 1,
         userGroupId: inputs.userGroupId,
@@ -298,21 +325,18 @@ const findExistingValues = async (
         filters.push(`${field}:eq:${value}`)
     }
 
-    const existing: string[] = []
-    for (const filter of filters) {
-        const result = await api.get<Record<string, Record<string, string>[]>>(
-            endpoint,
-            {
+    const results = await Promise.all(
+        filters.map((filter) =>
+            api.get<Record<string, Record<string, string>[]>>(endpoint, {
                 filter,
                 fields: field,
                 paging: false,
-            }
+            })
         )
-        for (const object of result[endpoint] || []) {
-            existing.push(object[field])
-        }
-    }
-    return existing
+    )
+    return results.flatMap((result) =>
+        (result[endpoint] || []).map((object) => object[field])
+    )
 }
 
 /**
@@ -323,56 +347,36 @@ const checkMetadataConflicts = async (
     api: D2Api,
     metadata: MetadataBundle
 ): Promise<Set<string>> => {
-    const conflicts = new Set<string>()
     const checks = ['dataElements', 'predictors', 'indicators'] as const
+    const fields = ['name', 'shortName'] as const
 
-    for (const endpoint of checks) {
-        const items = metadata[endpoint] || []
-        if (items.length === 0) {
-            continue
-        }
-        const names = items.map((item) => item.name).filter(Boolean)
-        const shortNames = items
-            .map((item) => item.shortName)
-            .filter(Boolean) as string[]
-
-        if (names.length > 0) {
+    // One lookup per endpoint and field. A failed lookup only means that
+    // conflicts there are not shown; the import itself still validates.
+    const lookups = checks.flatMap((endpoint) =>
+        fields.map(async (field) => {
+            const values = (metadata[endpoint] || [])
+                .map((item) => item[field])
+                .filter(Boolean) as string[]
+            if (values.length === 0) {
+                return []
+            }
             try {
                 const existing = await findExistingValues(api, {
                     endpoint,
-                    field: 'name',
-                    values: names,
+                    field,
+                    values,
                 })
-                for (const name of existing) {
-                    conflicts.add('name:' + name)
-                }
+                return existing.map((value) => `${field}:${value}`)
             } catch (error) {
                 console.warn(
-                    `Conflict check for ${endpoint} names failed:`,
+                    `Conflict check for ${endpoint} ${field}s failed:`,
                     error
                 )
+                return []
             }
-        }
-
-        if (shortNames.length > 0) {
-            try {
-                const existing = await findExistingValues(api, {
-                    endpoint,
-                    field: 'shortName',
-                    values: shortNames,
-                })
-                for (const shortName of existing) {
-                    conflicts.add('shortName:' + shortName)
-                }
-            } catch (error) {
-                console.warn(
-                    `Conflict check for ${endpoint} shortNames failed:`,
-                    error
-                )
-            }
-        }
-    }
-    return conflicts
+        })
+    )
+    return new Set((await Promise.all(lookups)).flat())
 }
 
 export type CompletenessApproach = 'standard' | 'proxy' | 'anyValue'
@@ -415,13 +419,34 @@ export const buildPendingImport = async (
     onWarning: WarningHandler
 ): Promise<PendingImport> => {
     const dataElement = await fetchNamedRef(api, request.deSourceId)
-    const dataSet = await api.get<NamedRef & { periodType: string }>(
-        `dataSets/${request.dataSetId}`,
-        { fields: 'name,shortName,id,periodType' }
-    )
-    if (dataSet.periodType !== 'Monthly') {
+    const dataSet = await api.get<
+        NamedRef & { periodType: string; categoryCombo?: { name: string } }
+    >(`dataSets/${request.dataSetId}`, {
+        fields: 'name,shortName,id,periodType,categoryCombo[name]',
+    })
+    const profile = periodProfile(dataSet.periodType)
+    if (!profile) {
+        throw new Error(
+            i18n.t(
+                'The data set has the period type {{periodType}}. The tool supports only monthly and quarterly data sets.',
+                { periodType: dataSet.periodType }
+            )
+        )
+    }
+
+    // Data sets with an attribute combination store values, and therefore
+    // outlier thresholds, per attribute option. The outlier metrics add the
+    // options' values and thresholds together.
+    const attributeCombo = dataSet.categoryCombo?.name
+    if (attributeCombo && attributeCombo !== 'default') {
         onWarning(
-            'Only monthly data sets are automatically supported. Configuration of this dataset must be updated manually.'
+            i18n.t(
+                'The data set has the attribute combination {{- combo}}. Outlier thresholds are calculated for each attribute option and added up. If an option stops reporting or reports irregularly, outliers in the total can be missed for up to {{window}}. View the outlier indicators by attribute option to see them.',
+                {
+                    combo: attributeCombo,
+                    window: profile.text['§THRESHOLD_WINDOW§'],
+                }
+            )
         )
     }
 
@@ -432,6 +457,8 @@ export const buildPendingImport = async (
     const inputs: ConfigureInputs = {
         dataElement,
         dataSet,
+        periodType: dataSet.periodType,
+        profile,
         ouLevelId: request.ouLevelId,
         outlierMethod: request.outlierMethod,
         threshold: request.threshold,
@@ -442,9 +469,11 @@ export const buildPendingImport = async (
     const outlier = await configureOutlierMetadata(api, inputs, ids)
     const consistency = await configureConsistencyMetadata(api, inputs, ids)
 
-    // 'standard' and 'anyValue' now share one template: #{DE} inside a
-    // subExpression is the facility total across disaggregations, so
-    // counting facilities with any value needs no separate predictor.
+    // At most one value per facility and period (no disaggregation, one
+    // disaggregation, or a proxy): count values. "Any disaggregation" needs
+    // the subExpression form (see CompletenessForm in templates.ts).
+    const form: CompletenessForm =
+        request.completenessApproach === 'anyValue' ? 'any' : 'count'
     let completeness
     if (request.completenessApproach === 'proxy') {
         // Use one specific disaggregation (operand) as proxy for the whole DE
@@ -454,13 +483,13 @@ export const buildPendingImport = async (
         )
         completeness = await configureCompletenessMetadata(
             api,
-            { ...inputs, dataElement: proxyOperand },
+            { ...inputs, dataElement: proxyOperand, form },
             inTypeId
         )
     } else {
         completeness = await configureCompletenessMetadata(
             api,
-            inputs,
+            { ...inputs, form },
             inTypeId
         )
     }

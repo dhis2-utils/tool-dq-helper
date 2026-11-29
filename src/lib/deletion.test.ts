@@ -1,7 +1,8 @@
 import { deleteConfiguration } from './deletion'
 import { collectTemplateEntries } from './labels'
-import { fakeApi, FakeApi, RecordedCall } from './testUtils'
-import { BaseConfig, PlaceholderConfig } from './types'
+import type { FakeApi, RecordedCall } from './testUtils'
+import { fakeApi } from './testUtils'
+import type { BaseConfig, PlaceholderConfig } from './types'
 
 const DE_SOURCE = 'SrcDe000001'
 const GEN_DE = 'GenDe000001'
@@ -30,6 +31,7 @@ const substitute = (template: string | null): string =>
 interface Scenario {
     lastUpdated?: string
     editedAt?: string
+    editHistory?: string
     owned?: boolean
     renamedDataElement?: boolean
 }
@@ -38,6 +40,7 @@ const makeApi = (scenario: Scenario = {}): FakeApi => {
     const {
         lastUpdated = CREATED,
         editedAt,
+        editHistory,
         owned = true,
         renamedDataElement = false,
     } = scenario
@@ -51,6 +54,9 @@ const makeApi = (scenario: Scenario = {}): FakeApi => {
     }
     if (editedAt) {
         storedConfig.editedAt = editedAt
+    }
+    if (editHistory) {
+        storedConfig.editHistory = editHistory
     }
 
     const dataElement = {
@@ -192,6 +198,19 @@ describe('deleteConfiguration', () => {
 
         expect(outcome.hasWarnings).toBe(true)
         expect(deletePosts(fake)).toHaveLength(0)
+    })
+
+    it('allows deletion when the modification matches an earlier app edit', async () => {
+        // A threshold edit, then an expression update: both are app edits
+        const fake = makeApi({
+            lastUpdated: TEN_MINUTES_LATER,
+            editedAt: '2026-08-01T09:00:00.000',
+            editHistory: TEN_MINUTES_LATER,
+        })
+        const outcome = await run(fake, true)
+
+        expect(outcome.hasWarnings).toBe(false)
+        expect(deletePosts(fake).length).toBeGreaterThan(0)
     })
 
     it('skips deletion when objects are not in the app-managed groups', async () => {

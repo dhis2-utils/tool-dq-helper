@@ -23,7 +23,7 @@ carry real operational cost:
   forever (we found internally impossible values — "reported all 12 months"
   exceeding "reported any of 12 months" — in a real demo database for
   exactly this reason);
-- on **DHIS2 2.43.0–2.43.1** six of the seven generated predictors silently
+- on **DHIS2 v43** (2.43.0 to at least 2.43.2.1, DHIS2-21966) six of the seven generated predictors silently
   produce nothing at all (`organisationUnitDescendants: SELECTED` regression,
   see `bugs/01-predictor-selected-no-predictions/`).
 
@@ -126,11 +126,97 @@ A fifth indicator replaces the retired outlier-values data element:
     app would surface the same error when the indicator is opened for
     editing. Worth reporting upstream before 2.44 is released.
 
+### Period profiles (1.1.0)
+
+The windows depend on the data set's period type
+(`periodProfile()` in `templates.ts`):
+
+| Period type | Threshold samples | Consistency window | History probe    | Guard (`maxDays`) |
+| ----------- | ----------------- | ------------------ | ---------------- | ----------------- |
+| Monthly     | 12                | 12                 | offsets -12..-24 | 31                |
+| Quarterly   | 8                 | 4                  | offsets -4..-8   | 92                |
+
+- The predictor's `periodType` is the data set's period type, and its
+  `sequentialSampleCount` is the threshold sample count.
+- Quarterly thresholds use 8 samples: the median and MAD of 4 values are
+  unstable.
+- **Weekly is not supported** (dropped before 1.1.0 was released). Weekly
+  data is mostly IDSR, where a spike is an outbreak signal, not a data
+  error; on Lao IDSR data (acute watery diarrhoea, 2025) the MAD was 0 in
+  20 % of thresholds and the modified Z-score flagged 10.6 % of values.
+- Wording that depends on the period type (`month`, `12 months`,
+  `12 mnths`, ...) is in text placeholders (`§PERIOD§`,
+  `§CONS_WINDOW§`, ...). The deletion gate turns placeholders into
+  wildcards, so it matches every profile and the 1.0.x names. The monthly
+  profile produces exactly the 1.0.x metadata.
+- New configurations store `§PERIOD_TYPE§` and the text placeholders.
+  Configurations without them are monthly.
+- Other period types (weekly, bi-weekly, yearly, financial years, ...) are
+  disabled in the form and refused by the preview.
+
+### Periods longer than the data set's (1.1.0, `EXPR_VERSION` 2)
+
+`subExpression()` is evaluated per org unit per **query** period: in
+2.41–2.43 the inner query groups by the query's dimensions and org unit,
+with the period column replaced by the query's period type
+(`JdbcSubexpressionQueryGenerator`). In a quarterly or yearly query of a
+monthly configuration the metrics are therefore computed on period
+totals and give wrong values, not blanks (completeness 22 % instead of
+56 % in a quarter; outliers (%) 67 % instead of 17 %). The guard and
+the COUNT form were tested on 2.41.11, 2.42.7.1 and 2.43.2.1 with
+synthetic data and values computed independently.
+
+- **Period guard.** Every denominator that contains a subExpression is
+  multiplied by `if([days] <= maxDays, 1, 0)`. In longer periods the
+  denominator is 0 and DHIS2 shows no value. Values in the data set's
+  period type are unchanged. `[days]` must stay outside the
+  subExpression: inside it the condition is never true.
+- **COUNT completeness.** When there is at most one value per facility and
+  period (no disaggregation, one disaggregation, or a proxy), the
+  numerator is `#{§DE_SOURCE§}.aggregationType(COUNT)`, with no guard. It
+  counts facility-periods, so it is correct in every period. It is also
+  correct for data sets with an attribute combination, where expected
+  reports are per facility × assigned attribute option
+  (`DataSetOrganisationUnitCategoryResourceTable`); the subExpression
+  form counts facilities and is wrong there even monthly. "Any
+  disaggregation" keeps the subExpression numerator (plain COUNT would
+  count each disaggregation) and gets the guard. `§COMPL_FORM§` records
+  the form.
+- **Attribute combinations and thresholds.** The predictor writes one
+  threshold per attribute option combo found in its samples, and the
+  subExpression adds values and thresholds across options. When an option
+  stops reporting, its threshold continues for up to 12 periods and is
+  added to the others (probe: 243 instead of 118.5; an outlier of 200 was
+  missed). The preview warns for every data set with a non-default
+  attribute combination. Viewing the outlier indicators by attribute
+  option (category as dimension or filter) finds such outliers; tested on
+  2.41.11, 2.42.7.1 and 2.43.2.1. On 2.42+, a new attribute category can
+  take two analytics runs before it gets an analytics column: the first run
+  after creating it never added the column in our tests, even with a cache
+  clear just before; a cache clear followed by a second run did. Until then
+  per-option queries return nothing.
+- **Updating 1.0.x configurations.** `src/lib/upgrade.ts` regenerates the
+  indicators from the templates with the stored placeholder values and
+  rewrites numerators, denominators and descriptions in place by UID.
+  Names do not change. Each edit time is recorded (`editedAt`, with
+  earlier ones in `editHistory`), and the deletion gate accepts a
+  `lastUpdated` near any of them.
+- Period as a filter: indicators with `periodOffset` are refused (E7152);
+  the guarded ones are blank for a filter spanning several months.
+
 ### The outlier threshold predictor
 
 The threshold is still a stored, dashboard-visible data element, computed
-monthly per organisation unit from the previous 12 months. Two methods are
-offered at configuration time:
+each period per organisation unit from the previous periods (12 months or
+8 quarters). The generator is wrapped in
+`if(count(#{§DE_SOURCE§}) >= minSamples, <method>, 0)` (6 of 12 months,
+4 of 8 quarters; `minSamples` in the period profile). The 0 is not stored
+(`zeroIsSignificant: false`), so a facility with less history is not
+assessable. On SL 2.43.2.1 (ANC 1st visit, 2025) half of the thresholds
+came from fewer than 6 months of data and flagged 21.6 % of values,
+against 4.0 % with 6 or more; the wrapper writes identical thresholds
+otherwise. Proposed by a national HMIS review (27 November 2026). Two
+methods are offered at configuration time:
 
 - **Modified Z-score (default, k = 3.5)** — `median + k·MAD/0.6745`, the
   method generally recommended for health data. MAD is computed with nested
@@ -216,26 +302,31 @@ Concretely:
 
 ### Caveats to keep in mind
 
-- **Monthly grain only.** `periodOffset` windows follow the _query's_
-  period type: a quarterly chart of the consistency indicator silently
-  means "last 12 quarters". Don't place these indicators in
-  quarterly/yearly layouts. (The old configuration was also not meaningful
-  quarterly — it returned facility-month ratios — but it failed less
-  visibly.)
-- **Doris analytics backend is not yet supported** for any subExpression
-  indicator ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)
-  — the generated SQL is PostgreSQL-specific). Work to address this is already
-  ongoing. Note the _old_ templates were already partially affected: plain completeness
-  has used a subExpression since the pre-platform tool.
+- **One grain per configuration.** Apart from COUNT completeness, the
+  indicators show values only in the data set's period type (see "Periods
+  longer than the data set's"). The pre-1.0 predictor configuration
+  stored facility-month flags, so its metrics summed correctly over
+  quarters and years; for annual reviews built on it, V2 gives blanks.
+- **Doris analytics backend:** subExpression indicators generated
+  PostgreSQL-specific SQL ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793));
+  fixed in 2.42.7.1 and 2.43.3. Tested 28 November 2026 with the real-data
+  harness (Sierra Leone, 5 configurations): 2.42.7.1 with Doris gives the
+  same values as PostgreSQL, also per attribute option; 2.43.2.1 with Doris
+  returns HTTP 500 (Doris SQL syntax error) for every subExpression
+  indicator, and its analytics job failed. A new attribute category can take
+  two analytics runs before Doris has its column (HTTP 500 "Unknown
+  column" until then; PostgreSQL returns no rows).
 - **Modified-Z degeneracy:** a facility whose 12 window values are all
   identical has MAD = 0, so any increase is flagged. This is inherent to
   the method (the built-in DHIS2 outlier tools share it); the mean+SD
   method is the fallback for such series.
-- Query cost moves from a nightly job to analytics query time. For the
-  dashboard patterns this tool targets (monthly values, aggregate trends)
-  this is negligible; very large facility-level multi-month pivots of the
-  outlier indicators are the one pattern to watch (~seconds, not
-  sub-second, at 1,000+ facilities).
+- Query cost moves from a nightly job to analytics query time. Measured
+  on the ehr-meta hierarchy with 8,783 facilities and three years of
+  monthly data (2.42.7.1): national or province × 12 months under 1 s for
+  completeness and outliers, 5–10 s for consistency; facilities × 12
+  months 9–20 s for outliers and consistency (about 90,000 cells), under
+  1 s for completeness; threshold predictor about 67 s per data element
+  for 2 years.
 
 ## Validation trail
 

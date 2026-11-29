@@ -2,25 +2,25 @@
  * @jest-environment node
  *
  * Live end-to-end test of the app's domain layer against a real DHIS2
- * instance. Skipped unless LIVE_DHIS2 is set, e.g.:
+ * instance. Skipped unless LIVE_DHIS2 and LIVE_AUTH are set, e.g.:
  *
- *   LIVE_DHIS2=http://dhis2-agent-hybrid:8080 LIVE_AUTH=local_admin:district \
+ *   LIVE_DHIS2=http://localhost:8080 LIVE_AUTH=admin:district \
  *     pnpm run test -- --testPathPattern live
  *
  * Expects the fixture from docs/explorations/subexpression-tests/fixture.py
  * (data element "XP cases", data set "Test Monthly", data for 2025-06..2026-06).
  */
 import * as http from 'node:http'
-import { D2Api } from './api'
+import type { D2Api } from './api'
 import { buildPendingImport } from './configure'
 import { deleteConfiguration } from './deletion'
 import { runImport } from './importer'
 import { initialiseDataStore } from './initialise'
 import { updateOutlierThreshold } from './threshold'
-import { BaseConfig, StoreEntry } from './types'
+import type { BaseConfig, StoreEntry } from './types'
 
 const BASE = process.env.LIVE_DHIS2
-const maybe = BASE ? describe : describe.skip
+const maybe = BASE && process.env.LIVE_AUTH ? describe : describe.skip
 
 // jest's node environment has no global fetch — minimal replacement
 const httpRequest = (options: {
@@ -103,15 +103,13 @@ const FIXTURE = {
     root: 'OUroot00001',
 }
 
+jest.setTimeout(300_000)
+
 maybe('live: hybrid configuration lifecycle', () => {
-    jest.setTimeout(300_000)
-    const api = liveApi(
-        BASE as string,
-        process.env.LIVE_AUTH || 'local_admin:district'
-    )
+    const api = liveApi(BASE as string, process.env.LIVE_AUTH ?? '')
     let baseConfig: BaseConfig
 
-    it('initialises groups and dataStore', async () => {
+    test('initialises groups and dataStore', async () => {
         try {
             baseConfig = await api.get<BaseConfig>(
                 'dataStore/dqConfig/baseConfig'
@@ -126,7 +124,7 @@ maybe('live: hybrid configuration lifecycle', () => {
         expect(baseConfig.predictorGroupThreshold).toHaveLength(11)
     })
 
-    it('previews and imports a modified-Z configuration', async () => {
+    test('previews and imports a modified-Z configuration', async () => {
         const warnings: string[] = []
         const pending = await buildPendingImport(
             api,
@@ -148,7 +146,7 @@ maybe('live: hybrid configuration lifecycle', () => {
         expect(failed).toEqual([])
     })
 
-    it('generated a working threshold predictor (runs on 2.43)', async () => {
+    test('generated a working threshold predictor (runs on 2.43)', async () => {
         const store = await api.get<StoreEntry[]>('dataStore/dqConfig/outliers')
         const config = store[0][FIXTURE.dataElement]
         const predictorId = config['§PD_THRESHOLD_V2§'] as string
@@ -161,7 +159,7 @@ maybe('live: hybrid configuration lifecycle', () => {
         expect(report.message).toContain('Generated 4 predictions')
     })
 
-    it('server-side validates every generated indicator expression', async () => {
+    test('server-side validates every generated indicator expression', async () => {
         const store = await api.get<StoreEntry[]>('dataStore/dqConfig/outliers')
         const config = store[0][FIXTURE.dataElement]
         const indicatorIds = [
@@ -170,6 +168,7 @@ maybe('live: hybrid configuration lifecycle', () => {
             config['§IN_OUTLIER_VAL_V2§'],
         ] as string[]
         for (const id of indicatorIds) {
+            // oxlint-disable-next-line no-await-in-loop -- a shared test server: one request at a time
             const indicator = await api.get<{
                 numerator: string
                 denominator: string
@@ -178,15 +177,16 @@ maybe('live: hybrid configuration lifecycle', () => {
                 indicator.numerator,
                 indicator.denominator,
             ]) {
+                // oxlint-disable-next-line no-await-in-loop -- a shared test server: one request at a time
                 const response = await httpRequest({
                     method: 'POST',
                     url: `${BASE}/api/indicators/expression/description`,
                     headers: {
                         Authorization:
                             'Basic ' +
-                            Buffer.from(
-                                process.env.LIVE_AUTH || 'local_admin:district'
-                            ).toString('base64'),
+                            Buffer.from(process.env.LIVE_AUTH ?? '').toString(
+                                'base64'
+                            ),
                         'Content-Type': 'text/plain',
                     },
                     body: expression,
@@ -204,14 +204,13 @@ maybe('live: hybrid configuration lifecycle', () => {
                 const modifierNotDescribable =
                     expression.includes('.aggregationType(') &&
                     (result.message || '').includes('translationCache')
-                if (!modifierNotDescribable) {
-                    expect(result.status).toBe('OK')
-                }
+                const status = modifierNotDescribable ? 'OK' : result.status
+                expect(status).toBe('OK')
             }
         }
     })
 
-    it('edits the threshold and stamps editedAt from the server', async () => {
+    test('edits the threshold and stamps editedAt from the server', async () => {
         await updateOutlierThreshold(api, FIXTURE.dataElement, '4.0')
         const store = await api.get<StoreEntry[]>('dataStore/dqConfig/outliers')
         const config = store[0][FIXTURE.dataElement]
@@ -230,10 +229,9 @@ maybe('live: hybrid configuration lifecycle', () => {
 
     // Set LIVE_KEEP=1 to leave the imported configuration on the instance
     // (e.g. for manual inspection through the app) instead of deleting it.
-    const itUnlessKeep = process.env.LIVE_KEEP ? it.skip : it
-    itUnlessKeep(
-        'deletes the configuration and its metadata (gates pass)',
-        async () => {
+    const describeUnlessKeep = process.env.LIVE_KEEP ? describe.skip : describe
+    describeUnlessKeep('cleanup', () => {
+        test('deletes the configuration and its metadata (gates pass)', async () => {
             // The threshold predictor wrote data values; a data element with
             // values cannot be deleted, so clear them first (the app leaves
             // this to the administrator — candidate future improvement).
@@ -312,6 +310,6 @@ maybe('live: hybrid configuration lifecycle', () => {
             expect(outcome.message).toMatch(
                 /Outliers metadata: (deleted\.|delete failed \(dataElements)/
             )
-        }
-    )
+        })
+    })
 })

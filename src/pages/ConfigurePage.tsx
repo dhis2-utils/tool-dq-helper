@@ -14,6 +14,7 @@ import {
     SingleSelectField,
     SingleSelectOption,
 } from '@dhis2/ui'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import React, { useRef, useState } from 'react'
 import styles from './ConfigurePage.module.css'
@@ -21,27 +22,424 @@ import { ImportResultsTable } from '@/components/ImportResultsTable'
 import { LoadingLayer } from '@/components/LoadingLayer'
 import { Panel } from '@/components/Panel'
 import { PreviewSection } from '@/components/PreviewSection'
+import type { OutlierMethod } from '@/components/ThresholdField'
 import {
     ThresholdField,
-    OutlierMethod,
     defaultThreshold,
     isValidThreshold,
 } from '@/components/ThresholdField'
-import {
-    useDataElements,
-    useDataSets,
-    useOuLevels,
+import type {
     DataElementOption,
+    DataSetListItem,
+    OuLevelOption,
 } from '@/hooks/queries'
+import { useDataElements, useDataSets, useOuLevels } from '@/hooks/queries'
 import { useApi } from '@/hooks/useApi'
 import { useAppAlerts } from '@/hooks/useAppAlerts'
 import { errorMessage } from '@/lib/api'
-import { buildPendingImport, CompletenessApproach } from '@/lib/configure'
+import type { CompletenessApproach } from '@/lib/configure'
+import { buildPendingImport } from '@/lib/configure'
 import { runImport } from '@/lib/importer'
 import { formatOuLevelName } from '@/lib/labels'
-import { BaseConfig, ImportResultRow, PendingImport } from '@/lib/types'
+import { periodProfile } from '@/lib/templates'
+import type { BaseConfig, ImportResultRow, PendingImport } from '@/lib/types'
 
 const TOTAL = '__total__'
+
+interface SelectProps {
+    selected?: string
+    onChange: (selected: string) => void
+}
+
+const DataSetField = ({
+    query,
+    selected,
+    onChange,
+}: SelectProps & { query: UseQueryResult<DataSetListItem[], Error> }) => (
+    <div className={styles.formField}>
+        <SingleSelectField
+            label={i18n.t('Data set')}
+            filterable
+            noMatchText={i18n.t('No data sets match the filter')}
+            loading={query.isLoading}
+            error={Boolean(query.error)}
+            validationText={
+                query.error
+                    ? i18n.t('Failed to load data sets ({{- message}})', {
+                          message: errorMessage(query.error),
+                      })
+                    : undefined
+            }
+            helpText={i18n.t(
+                'Only monthly and quarterly data sets are supported. Other data sets are disabled.'
+            )}
+            selected={selected}
+            onChange={({ selected: value }) => onChange(value)}
+        >
+            {(query.data || []).map((dataSet) => (
+                <SingleSelectOption
+                    key={dataSet.id}
+                    value={dataSet.id}
+                    label={dataSet.displayName}
+                    disabled={!periodProfile(dataSet.periodType || '')}
+                />
+            ))}
+        </SingleSelectField>
+    </div>
+)
+
+const DataElementField = ({
+    query,
+    dataSetId,
+    selected,
+    onChange,
+}: SelectProps & {
+    query: UseQueryResult<DataElementOption[], Error>
+    dataSetId?: string
+}) => (
+    <div className={styles.formField}>
+        <SingleSelectField
+            label={i18n.t('Data element')}
+            filterable
+            noMatchText={i18n.t('No data elements match the filter')}
+            loading={Boolean(dataSetId) && query.isLoading}
+            disabled={!dataSetId}
+            selected={selected}
+            error={Boolean(query.error)}
+            validationText={
+                query.error
+                    ? i18n.t('Failed to load data elements ({{- message}})', {
+                          message: errorMessage(query.error),
+                      })
+                    : undefined
+            }
+            helpText={i18n.t(
+                'Only numeric data elements are listed. Data elements that are already configured are disabled.'
+            )}
+            onChange={({ selected: value }) => onChange(value)}
+        >
+            {(query.data || []).map((dataElement) => (
+                <SingleSelectOption
+                    key={dataElement.id}
+                    value={dataElement.id}
+                    label={dataElement.name}
+                    disabled={dataElement.alreadyConfigured}
+                />
+            ))}
+        </SingleSelectField>
+    </div>
+)
+
+const DisaggregationField = ({
+    dataElement,
+    selected,
+    onChange,
+}: SelectProps & { dataElement: DataElementOption }) => {
+    const overrideSuffix =
+        dataElement.catComboSource === 'data set override'
+            ? i18n.t(' — from data set override')
+            : ''
+    return (
+        <div className={styles.formField}>
+            <SingleSelectField
+                label={i18n.t('Disaggregation')}
+                filterable
+                noMatchText={i18n.t('No disaggregations match the filter')}
+                selected={selected}
+                onChange={({ selected: value }) => onChange(value)}
+            >
+                <SingleSelectOption
+                    value={TOTAL}
+                    label={
+                        i18n.t('Total (all disaggregations combined)') +
+                        overrideSuffix
+                    }
+                />
+                {dataElement.cocs.map((coc) => (
+                    <SingleSelectOption
+                        key={coc.id}
+                        value={coc.id}
+                        label={coc.name + overrideSuffix}
+                    />
+                ))}
+            </SingleSelectField>
+        </div>
+    )
+}
+
+const OuLevelField = ({
+    query,
+    dataSetId,
+    selected,
+    onChange,
+}: SelectProps & {
+    query: UseQueryResult<OuLevelOption[], Error>
+    dataSetId?: string
+}) => (
+    <div className={styles.formField}>
+        <SingleSelectField
+            label={i18n.t('Organisation unit level')}
+            filterable
+            noMatchText={i18n.t('No levels match the filter')}
+            loading={Boolean(dataSetId) && query.isLoading}
+            disabled={!dataSetId}
+            error={Boolean(query.error)}
+            validationText={
+                query.error
+                    ? i18n.t(
+                          'Failed to load organisation unit levels ({{- message}})',
+                          { message: errorMessage(query.error) }
+                      )
+                    : undefined
+            }
+            selected={selected}
+            onChange={({ selected: value }) => onChange(value)}
+        >
+            {(query.data || []).map((level) => (
+                <SingleSelectOption
+                    key={level.id}
+                    value={level.id}
+                    disabled={!level.assigned}
+                    label={
+                        formatOuLevelName(level.level, level.displayName) +
+                        (level.assigned
+                            ? ''
+                            : i18n.t(' (not assigned to data set)'))
+                    }
+                />
+            ))}
+        </SingleSelectField>
+    </div>
+)
+
+type Approach = 'proxy' | 'anyValue'
+
+const CompletenessApproachField = ({
+    dataElement,
+    approach,
+    proxyOperandId,
+    onChange,
+}: {
+    dataElement: DataElementOption
+    approach: Approach
+    proxyOperandId?: string
+    onChange: (approach: Approach, proxyOperandId?: string) => void
+}) => (
+    <div className={styles.formField}>
+        <p className={styles.tableLabel}>
+            {i18n.t('Disaggregation completeness approach')}
+        </p>
+        <div className={styles.radioGroup}>
+            <Radio
+                label={i18n.t('Use one category option combo as proxy')}
+                checked={approach === 'proxy'}
+                onChange={() => onChange('proxy', proxyOperandId)}
+            />
+            <Radio
+                label={i18n.t(
+                    'Count as complete when any category option combo has a value'
+                )}
+                checked={approach === 'anyValue'}
+                onChange={() => onChange('anyValue', undefined)}
+            />
+        </div>
+        {approach === 'proxy' && (
+            <SingleSelectField
+                label={i18n.t('Disaggregation to use as proxy')}
+                filterable
+                noMatchText={i18n.t('No disaggregations match the filter')}
+                selected={proxyOperandId}
+                onChange={({ selected }) => onChange('proxy', selected)}
+            >
+                {dataElement.cocs.map((coc) => (
+                    <SingleSelectOption
+                        key={coc.id}
+                        value={`${dataElement.id}.${coc.id}`}
+                        label={coc.name}
+                    />
+                ))}
+            </SingleSelectField>
+        )}
+    </div>
+)
+
+const OutlierFields = ({
+    method,
+    threshold,
+    onChange,
+}: {
+    method: OutlierMethod
+    threshold: string
+    onChange: (method: OutlierMethod, threshold: string) => void
+}) => (
+    <>
+        <div className={styles.formField}>
+            <SingleSelectField
+                label={i18n.t('Outlier detection method')}
+                selected={method}
+                onChange={({ selected }) => {
+                    const newMethod = selected as OutlierMethod
+                    onChange(newMethod, defaultThreshold(newMethod))
+                }}
+            >
+                <SingleSelectOption
+                    value="modZ"
+                    label={i18n.t('Modified Z-score (recommended)')}
+                />
+                <SingleSelectOption
+                    value="sd"
+                    label={i18n.t('Standard deviations from mean')}
+                />
+            </SingleSelectField>
+        </div>
+
+        <div className={styles.formField}>
+            <ThresholdField
+                label={
+                    method === 'modZ'
+                        ? i18n.t('Outlier threshold (modified Z-score)')
+                        : i18n.t(
+                              'Outlier threshold (standard deviations from mean)'
+                          )
+                }
+                method={method}
+                value={threshold}
+                onChange={(value) => onChange(method, value)}
+            />
+        </div>
+    </>
+)
+
+const PreviewPanel = ({
+    pending,
+    busy,
+    panelRef,
+    onImport,
+}: {
+    pending: PendingImport
+    busy: boolean
+    panelRef: React.RefObject<HTMLDivElement | null>
+    onImport: () => void
+}) => {
+    const hasConflicts = pending.conflicts.size > 0
+    return (
+        <div ref={panelRef} className={styles.section}>
+            <Panel>
+                <h3>{i18n.t('Preview')}</h3>
+                <PreviewSection pending={pending} />
+                <div className={styles.actions}>
+                    <Button
+                        primary
+                        disabled={hasConflicts || busy}
+                        onClick={onImport}
+                    >
+                        {i18n.t('Import')}
+                    </Button>
+                    {hasConflicts && (
+                        <span className={styles.conflictLegend}>
+                            ⚠ {i18n.t('already exists')}
+                        </span>
+                    )}
+                </div>
+            </Panel>
+        </div>
+    )
+}
+
+const ImportResultsPanel = ({
+    results,
+    onClose,
+}: {
+    results: ImportResultRow[]
+    onClose: () => void
+}) => (
+    <div className={styles.section}>
+        <Panel>
+            <h3>{i18n.t('Import results')}</h3>
+            <ImportResultsTable results={results} />
+            <div className={styles.actions}>
+                <Button secondary onClick={onClose}>
+                    {i18n.t('Close')}
+                </Button>
+            </div>
+        </Panel>
+    </div>
+)
+
+const ConfirmImportModal = ({
+    name,
+    busy,
+    onCancel,
+    onImport,
+}: {
+    name: string
+    busy: boolean
+    onCancel: () => void
+    onImport: () => void
+}) => (
+    <Modal position="middle" onClose={onCancel}>
+        <ModalTitle>{i18n.t('Confirm import')}</ModalTitle>
+        <ModalContent>
+            {i18n.t(
+                "Configure data quality metrics metadata for '{{- name}}'?",
+                { name }
+            )}
+        </ModalContent>
+        <ModalActions>
+            <ButtonStrip end>
+                <Button secondary onClick={onCancel}>
+                    {i18n.t('Cancel')}
+                </Button>
+                <Button primary disabled={busy} onClick={onImport}>
+                    {i18n.t('Import')}
+                </Button>
+            </ButtonStrip>
+        </ModalActions>
+    </Modal>
+)
+
+/** What the form selections add up to, and whether Preview is possible. */
+const deriveSelection = (form: {
+    dataSetId?: string
+    dataElement?: DataElementOption
+    disaggregation?: string
+    completenessApproach: Approach
+    proxyOperandId?: string
+    ouLevelId?: string
+    thresholdValid: boolean
+}) => {
+    const { dataElement, disaggregation } = form
+    const isDisaggregated = Boolean(
+        dataElement && dataElement.catComboName.toLowerCase() !== 'default'
+    )
+    const showCompletenessChoice = isDisaggregated && disaggregation === TOTAL
+    // Effective source: operand id (deId.cocId) when a single
+    // disaggregation was picked, otherwise the bare data element id
+    const singleDisaggregation =
+        isDisaggregated && disaggregation && disaggregation !== TOTAL
+    const effectiveDeSourceId =
+        dataElement && singleDisaggregation
+            ? `${dataElement.id}.${disaggregation}`
+            : dataElement?.id
+    const completenessReady =
+        !showCompletenessChoice ||
+        form.completenessApproach !== 'proxy' ||
+        Boolean(form.proxyOperandId)
+    const canPreview = Boolean(
+        form.dataSetId &&
+        dataElement &&
+        (!isDisaggregated || disaggregation) &&
+        form.ouLevelId &&
+        form.thresholdValid &&
+        completenessReady
+    )
+    return {
+        isDisaggregated,
+        showCompletenessChoice,
+        effectiveDeSourceId,
+        canPreview,
+    }
+}
 
 export const ConfigurePage = ({ baseConfig }: { baseConfig: BaseConfig }) => {
     const api = useApi()
@@ -74,38 +472,20 @@ export const ConfigurePage = ({ baseConfig }: { baseConfig: BaseConfig }) => {
 
     const selectedDataElement: DataElementOption | undefined =
         dataElements.data?.find((option) => option.id === dataElementId)
-    const isDisaggregated = Boolean(
-        selectedDataElement &&
-        selectedDataElement.catComboName.toLowerCase() !== 'default'
-    )
-    const showCompletenessChoice = isDisaggregated && disaggregation === TOTAL
-    const overrideSuffix =
-        selectedDataElement?.catComboSource === 'data set override'
-            ? i18n.t(' — from data set override')
-            : ''
-
-    // Effective source: operand id (deId.cocId) when a single
-    // disaggregation was picked, otherwise the bare data element id
-    const effectiveDeSourceId =
-        dataElementId &&
-        isDisaggregated &&
-        disaggregation &&
-        disaggregation !== TOTAL
-            ? `${dataElementId}.${disaggregation}`
-            : dataElementId
-
-    const thresholdValid = isValidThreshold(threshold, outlierMethod)
-
-    const canPreview = Boolean(
-        dataSetId &&
-        dataElementId &&
-        (!isDisaggregated || disaggregation) &&
-        ouLevelId &&
-        thresholdValid &&
-        (!showCompletenessChoice ||
-            completenessApproach !== 'proxy' ||
-            proxyOperandId)
-    )
+    const {
+        isDisaggregated,
+        showCompletenessChoice,
+        effectiveDeSourceId,
+        canPreview,
+    } = deriveSelection({
+        dataSetId,
+        dataElement: selectedDataElement,
+        disaggregation,
+        completenessApproach,
+        proxyOperandId,
+        ouLevelId,
+        thresholdValid: isValidThreshold(threshold, outlierMethod),
+    })
 
     const clearPreview = () => {
         setPending(null)
@@ -187,8 +567,6 @@ export const ConfigurePage = ({ baseConfig }: { baseConfig: BaseConfig }) => {
         }
     }
 
-    const hasConflicts = Boolean(pending && pending.conflicts.size > 0)
-
     return (
         <div>
             {busy && <LoadingLayer />}
@@ -201,256 +579,75 @@ export const ConfigurePage = ({ baseConfig }: { baseConfig: BaseConfig }) => {
                     )}
                 </NoticeBox>
 
-                <div className={styles.formField}>
-                    <SingleSelectField
-                        label={i18n.t('Data set')}
-                        filterable
-                        noMatchText={i18n.t('No data sets match the filter')}
-                        loading={dataSets.isLoading}
-                        error={Boolean(dataSets.error)}
-                        validationText={
-                            dataSets.error
-                                ? i18n.t(
-                                      'Failed to load data sets ({{- message}})',
-                                      {
-                                          message: errorMessage(dataSets.error),
-                                      }
-                                  )
-                                : undefined
-                        }
-                        selected={dataSetId}
-                        onChange={({ selected }) => {
-                            setDataSetId(selected)
-                            setDataElementId(undefined)
-                            setDisaggregation(undefined)
-                            setProxyOperandId(undefined)
-                            setOuLevelId(undefined)
-                            clearPreview()
-                        }}
-                    >
-                        {(dataSets.data || []).map((dataSet) => (
-                            <SingleSelectOption
-                                key={dataSet.id}
-                                value={dataSet.id}
-                                label={dataSet.displayName}
-                            />
-                        ))}
-                    </SingleSelectField>
-                </div>
+                <DataSetField
+                    query={dataSets}
+                    selected={dataSetId}
+                    onChange={(selected) => {
+                        setDataSetId(selected)
+                        setDataElementId(undefined)
+                        setDisaggregation(undefined)
+                        setProxyOperandId(undefined)
+                        setOuLevelId(undefined)
+                        clearPreview()
+                    }}
+                />
 
-                <div className={styles.formField}>
-                    <SingleSelectField
-                        label={i18n.t('Data element')}
-                        filterable
-                        noMatchText={i18n.t(
-                            'No data elements match the filter'
-                        )}
-                        loading={Boolean(dataSetId) && dataElements.isLoading}
-                        disabled={!dataSetId}
-                        selected={dataElementId}
-                        error={Boolean(dataElements.error)}
-                        validationText={
-                            dataElements.error
-                                ? i18n.t(
-                                      'Failed to load data elements ({{- message}})',
-                                      {
-                                          message: errorMessage(
-                                              dataElements.error
-                                          ),
-                                      }
-                                  )
-                                : undefined
-                        }
-                        helpText={i18n.t(
-                            'Only numeric data elements are listed. Data elements that are already configured are disabled.'
-                        )}
-                        onChange={({ selected }) => {
-                            setDataElementId(selected)
-                            setDisaggregation(undefined)
-                            setProxyOperandId(undefined)
-                            clearPreview()
-                        }}
-                    >
-                        {(dataElements.data || []).map((dataElement) => (
-                            <SingleSelectOption
-                                key={dataElement.id}
-                                value={dataElement.id}
-                                label={dataElement.name}
-                                disabled={dataElement.alreadyConfigured}
-                            />
-                        ))}
-                    </SingleSelectField>
-                </div>
+                <DataElementField
+                    query={dataElements}
+                    dataSetId={dataSetId}
+                    selected={dataElementId}
+                    onChange={(selected) => {
+                        setDataElementId(selected)
+                        setDisaggregation(undefined)
+                        setProxyOperandId(undefined)
+                        clearPreview()
+                    }}
+                />
 
                 {isDisaggregated && selectedDataElement && (
-                    <div className={styles.formField}>
-                        <SingleSelectField
-                            label={i18n.t('Disaggregation')}
-                            filterable
-                            noMatchText={i18n.t(
-                                'No disaggregations match the filter'
-                            )}
-                            selected={disaggregation}
-                            onChange={({ selected }) => {
-                                setDisaggregation(selected)
-                                setProxyOperandId(undefined)
-                                clearPreview()
-                            }}
-                        >
-                            <SingleSelectOption
-                                value={TOTAL}
-                                label={
-                                    i18n.t(
-                                        'Total (all disaggregations combined)'
-                                    ) + overrideSuffix
-                                }
-                            />
-                            {selectedDataElement.cocs.map((coc) => (
-                                <SingleSelectOption
-                                    key={coc.id}
-                                    value={coc.id}
-                                    label={coc.name + overrideSuffix}
-                                />
-                            ))}
-                        </SingleSelectField>
-                    </div>
-                )}
-
-                {showCompletenessChoice && selectedDataElement && (
-                    <div className={styles.formField}>
-                        <p className={styles.tableLabel}>
-                            {i18n.t('Disaggregation completeness approach')}
-                        </p>
-                        <div className={styles.radioGroup}>
-                            <Radio
-                                label={i18n.t(
-                                    'Use one category option combo as proxy'
-                                )}
-                                checked={completenessApproach === 'proxy'}
-                                onChange={() => {
-                                    setCompletenessApproach('proxy')
-                                    clearPreview()
-                                }}
-                            />
-                            <Radio
-                                label={i18n.t(
-                                    'Count as complete when any category option combo has a value'
-                                )}
-                                checked={completenessApproach === 'anyValue'}
-                                onChange={() => {
-                                    setCompletenessApproach('anyValue')
-                                    setProxyOperandId(undefined)
-                                    clearPreview()
-                                }}
-                            />
-                        </div>
-                        {completenessApproach === 'proxy' && (
-                            <SingleSelectField
-                                label={i18n.t('Disaggregation to use as proxy')}
-                                filterable
-                                noMatchText={i18n.t(
-                                    'No disaggregations match the filter'
-                                )}
-                                selected={proxyOperandId}
-                                onChange={({ selected }) => {
-                                    setProxyOperandId(selected)
-                                    clearPreview()
-                                }}
-                            >
-                                {selectedDataElement.cocs.map((coc) => (
-                                    <SingleSelectOption
-                                        key={coc.id}
-                                        value={`${selectedDataElement.id}.${coc.id}`}
-                                        label={coc.name}
-                                    />
-                                ))}
-                            </SingleSelectField>
-                        )}
-                    </div>
-                )}
-
-                <div className={styles.formField}>
-                    <SingleSelectField
-                        label={i18n.t('Organisation unit level')}
-                        filterable
-                        noMatchText={i18n.t('No levels match the filter')}
-                        loading={Boolean(dataSetId) && ouLevels.isLoading}
-                        disabled={!dataSetId}
-                        error={Boolean(ouLevels.error)}
-                        validationText={
-                            ouLevels.error
-                                ? i18n.t(
-                                      'Failed to load organisation unit levels ({{- message}})',
-                                      {
-                                          message: errorMessage(ouLevels.error),
-                                      }
-                                  )
-                                : undefined
-                        }
-                        selected={ouLevelId}
-                        onChange={({ selected }) => {
-                            setOuLevelId(selected)
-                            clearPreview()
-                        }}
-                    >
-                        {(ouLevels.data || []).map((level) => (
-                            <SingleSelectOption
-                                key={level.id}
-                                value={level.id}
-                                disabled={!level.assigned}
-                                label={
-                                    formatOuLevelName(
-                                        level.level,
-                                        level.displayName
-                                    ) +
-                                    (level.assigned
-                                        ? ''
-                                        : i18n.t(' (not assigned to data set)'))
-                                }
-                            />
-                        ))}
-                    </SingleSelectField>
-                </div>
-
-                <div className={styles.formField}>
-                    <SingleSelectField
-                        label={i18n.t('Outlier detection method')}
-                        selected={outlierMethod}
-                        onChange={({ selected }) => {
-                            const method = selected as OutlierMethod
-                            setOutlierMethod(method)
-                            setThreshold(defaultThreshold(method))
-                            clearPreview()
-                        }}
-                    >
-                        <SingleSelectOption
-                            value="modZ"
-                            label={i18n.t('Modified Z-score (recommended)')}
-                        />
-                        <SingleSelectOption
-                            value="sd"
-                            label={i18n.t('Standard deviations from mean')}
-                        />
-                    </SingleSelectField>
-                </div>
-
-                <div className={styles.formField}>
-                    <ThresholdField
-                        label={
-                            outlierMethod === 'modZ'
-                                ? i18n.t('Outlier threshold (modified Z-score)')
-                                : i18n.t(
-                                      'Outlier threshold (standard deviations from mean)'
-                                  )
-                        }
-                        method={outlierMethod}
-                        value={threshold}
-                        onChange={(value) => {
-                            setThreshold(value)
+                    <DisaggregationField
+                        dataElement={selectedDataElement}
+                        selected={disaggregation}
+                        onChange={(selected) => {
+                            setDisaggregation(selected)
+                            setProxyOperandId(undefined)
                             clearPreview()
                         }}
                     />
-                </div>
+                )}
+
+                {showCompletenessChoice && selectedDataElement && (
+                    <CompletenessApproachField
+                        dataElement={selectedDataElement}
+                        approach={completenessApproach}
+                        proxyOperandId={proxyOperandId}
+                        onChange={(approach, proxy) => {
+                            setCompletenessApproach(approach)
+                            setProxyOperandId(proxy)
+                            clearPreview()
+                        }}
+                    />
+                )}
+
+                <OuLevelField
+                    query={ouLevels}
+                    dataSetId={dataSetId}
+                    selected={ouLevelId}
+                    onChange={(selected) => {
+                        setOuLevelId(selected)
+                        clearPreview()
+                    }}
+                />
+
+                <OutlierFields
+                    method={outlierMethod}
+                    threshold={threshold}
+                    onChange={(method, value) => {
+                        setOutlierMethod(method)
+                        setThreshold(value)
+                        clearPreview()
+                    }}
+                />
 
                 <Button
                     primary
@@ -462,72 +659,28 @@ export const ConfigurePage = ({ baseConfig }: { baseConfig: BaseConfig }) => {
             </Panel>
 
             {pending && (
-                <div ref={previewRef} className={styles.section}>
-                    <Panel>
-                        <h3>{i18n.t('Preview')}</h3>
-                        <PreviewSection pending={pending} />
-                        <div className={styles.actions}>
-                            <Button
-                                primary
-                                disabled={hasConflicts || busy}
-                                onClick={() => setConfirmOpen(true)}
-                            >
-                                {i18n.t('Import')}
-                            </Button>
-                            {hasConflicts && (
-                                <span className={styles.conflictLegend}>
-                                    ⚠ {i18n.t('already exists')}
-                                </span>
-                            )}
-                        </div>
-                    </Panel>
-                </div>
+                <PreviewPanel
+                    pending={pending}
+                    busy={busy}
+                    panelRef={previewRef}
+                    onImport={() => setConfirmOpen(true)}
+                />
             )}
 
             {importResults && (
-                <div className={styles.section}>
-                    <Panel>
-                        <h3>{i18n.t('Import results')}</h3>
-                        <ImportResultsTable results={importResults} />
-                        <div className={styles.actions}>
-                            <Button
-                                secondary
-                                onClick={() => setImportResults(null)}
-                            >
-                                {i18n.t('Close')}
-                            </Button>
-                        </div>
-                    </Panel>
-                </div>
+                <ImportResultsPanel
+                    results={importResults}
+                    onClose={() => setImportResults(null)}
+                />
             )}
 
             {confirmOpen && pending && (
-                <Modal position="middle" onClose={() => setConfirmOpen(false)}>
-                    <ModalTitle>{i18n.t('Confirm import')}</ModalTitle>
-                    <ModalContent>
-                        {i18n.t(
-                            "Configure data quality metrics metadata for '{{- name}}'?",
-                            {
-                                name: pending.outlier.config[
-                                    '§NAME§'
-                                ] as string,
-                            }
-                        )}
-                    </ModalContent>
-                    <ModalActions>
-                        <ButtonStrip end>
-                            <Button
-                                secondary
-                                onClick={() => setConfirmOpen(false)}
-                            >
-                                {i18n.t('Cancel')}
-                            </Button>
-                            <Button primary disabled={busy} onClick={onImport}>
-                                {i18n.t('Import')}
-                            </Button>
-                        </ButtonStrip>
-                    </ModalActions>
-                </Modal>
+                <ConfirmImportModal
+                    name={pending.outlier.config['§NAME§'] as string}
+                    busy={busy}
+                    onCancel={() => setConfirmOpen(false)}
+                    onImport={onImport}
+                />
             )}
         </div>
     )

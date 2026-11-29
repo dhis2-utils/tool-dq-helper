@@ -2,3 +2,7 @@ pnpm-lock.yaml
 build/
 node_modules/
 .d2/
+
+# Installed by ultracite init (skills-lock.json pins it)
+.agents
+skills-lock.json

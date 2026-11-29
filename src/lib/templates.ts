@@ -5,7 +5,7 @@
 // created by older versions of the tool.
 //
 // §PLACEHOLDER§ tokens are substituted at preview time (see configure.ts).
-import { MetadataBundle } from './types'
+import type { MetadataBundle } from './types'
 
 export const templateCompleteness = (): MetadataBundle => {
     return {
@@ -459,38 +459,136 @@ export const templateOutlier = (): MetadataBundle => {
 // still match configurations created by earlier versions against them.
 // V2 placeholder keys end in _V2 so stored configurations self-identify.
 
-/** The 12-month window of periodOffset references for a source item. */
-const OFFSETS = Array.from(
-    { length: 12 },
-    (_, i) => `#{§DE_SOURCE§}.periodOffset(-${i + 1})`
-)
+// Period profiles: the windows for each supported data set period type.
+// Wording that depends on the period type goes through text placeholders
+// (§PERIOD§ etc.), so the deletion gate, which turns placeholders into
+// wildcards, matches every profile - and the names created by 1.0.x,
+// which are the monthly profile's text. The monthly profile must keep
+// producing exactly the 1.0.x metadata.
 
-/** Count of non-missing months in the 12-month window (0..12). */
-const REPORTED_IN_WINDOW = OFFSETS.map(
-    (offset) => `if(isNotNull(${offset}),1,0)`
-).join('+')
+export type PeriodKind = 'monthly' | 'quarterly'
+
+export interface PeriodProfile {
+    kind: PeriodKind
+    /** Samples the threshold predictor uses (sequentialSampleCount). */
+    thresholdSamples: number
+    /**
+     * Minimum samples with a value before a threshold is written: half the
+     * window. With fewer, the median and MAD rest on a handful of values
+     * and flag many normal values (SL 2.43.2.1, ANC 1st visit, 2025: 21.6 %
+     * of values flagged with fewer than 6 months of data, 4.0 % with 6+).
+     */
+    minSamples: number
+    /** Periods a facility must have reported in to count as consistent. */
+    consistencyWindow: number
+    /**
+     * Longest period, in days, that the period guard lets through. A
+     * subExpression is evaluated per facility per *query* period, so in a
+     * longer period the metrics would be computed on period totals and
+     * give wrong values; the guard makes them blank instead.
+     */
+    maxDays: number
+    /** Values of the period text placeholders. */
+    text: Record<string, string>
+}
+
+const PROFILES: Record<PeriodKind, PeriodProfile> = {
+    monthly: {
+        kind: 'monthly',
+        thresholdSamples: 12,
+        minSamples: 6,
+        consistencyWindow: 12,
+        maxDays: 31,
+        text: {
+            '§PERIOD§': 'month',
+            '§PERIOD_ADVERB§': 'monthly',
+            '§THRESHOLD_WINDOW§': '12 months',
+            '§CONS_WINDOW§': '12 months',
+            '§CONS_WINDOW_SHORT§': '12 mnths',
+            '§CONS_HISTORY§': '12+ months',
+        },
+    },
+    quarterly: {
+        kind: 'quarterly',
+        // 4 quarters give an unstable median and MAD: use 2 years.
+        thresholdSamples: 8,
+        minSamples: 4,
+        consistencyWindow: 4,
+        maxDays: 92,
+        text: {
+            '§PERIOD§': 'quarter',
+            '§PERIOD_ADVERB§': 'quarterly',
+            '§THRESHOLD_WINDOW§': '8 quarters',
+            '§CONS_WINDOW§': '4 quarters',
+            '§CONS_WINDOW_SHORT§': '4 qtrs',
+            '§CONS_HISTORY§': '4+ quarters',
+        },
+    },
+}
 
 /**
- * History probe: reports 12-24 months back. A facility is only assessable
- * for "consistently reporting the last 12 months" if it was already
- * reporting 12+ months ago — otherwise the metric is not computable
- * (blank), rather than 0%, so facilities in their first year don't drag
- * down aggregated consistency.
+ * The profile for a DHIS2 data set period type, or null if the tool does
+ * not support it. Weekly data sets are not supported: weekly data is
+ * mostly surveillance, where a spike is an outbreak signal rather than a
+ * data quality problem, and its low counts make the modified Z-score
+ * flag many values (10.6 % on Lao IDSR data).
  */
-const REPORTED_BEFORE_WINDOW = Array.from(
-    { length: 13 },
-    (_, i) => `#{§DE_SOURCE§}.periodOffset(-${i + 12})`
-)
-    .map((offset) => `if(isNotNull(${offset}),1,0)`)
-    .join('+')
+export const periodProfile = (periodType: string): PeriodProfile | null => {
+    if (periodType === 'Monthly') {
+        return PROFILES.monthly
+    }
+    if (periodType === 'Quarterly') {
+        return PROFILES.quarterly
+    }
+    return null
+}
 
-export const templateHybridOutlier = (): MetadataBundle => {
+/** The profile of a stored configuration; 1.0.x stored none (monthly). */
+export const MONTHLY = PROFILES.monthly
+
+/**
+ * Version of the indicator expressions. Configurations without
+ * §EXPR_VERSION§ (1.0.x) have no period guard and the subExpression
+ * completeness numerator; the Configuration tab offers to update them.
+ */
+export const EXPR_VERSION = '2'
+
+/** Multiplier that blanks a denominator in periods longer than the profile's. */
+export const periodGuard = (profile: PeriodProfile): string =>
+    `if([days] <= ${profile.maxDays}, 1, 0)`
+
+/** periodOffset references -from..-to for a source item, as 0/1 terms. */
+const reportedTerms = (from: number, to: number): string =>
+    Array.from(
+        { length: to - from + 1 },
+        (_, i) => `if(isNotNull(#{§DE_SOURCE§}.periodOffset(-${i + from})),1,0)`
+    ).join('+')
+
+/** Count of non-missing periods in the consistency window (0..N). */
+const reportedInWindow = (profile: PeriodProfile): string =>
+    reportedTerms(1, profile.consistencyWindow)
+
+/**
+ * History probe: reports N to 2N periods back. A facility is only
+ * assessable for "consistently reporting the last N periods" if it was
+ * already reporting N+ periods ago - otherwise the metric is not
+ * computable (blank), rather than 0%, so facilities in their first
+ * window don't drag down aggregated consistency.
+ */
+const reportedBeforeWindow = (profile: PeriodProfile): string =>
+    reportedTerms(profile.consistencyWindow, 2 * profile.consistencyWindow)
+
+export const templateHybridOutlier = (
+    profile: PeriodProfile = MONTHLY,
+    periodType = 'Monthly'
+): MetadataBundle => {
+    const guard = periodGuard(profile)
     return {
         dataElements: [
             {
                 aggregationType: 'SUM',
                 description:
-                    'Auto-generated by the DQ tool. The outlier threshold for §NAME§ (§THRESHOLD_DESC§), computed monthly per organisation unit from the previous 12 months. Values greater than this are considered outliers, and should be investigated.',
+                    'Auto-generated by the DQ tool. The outlier threshold for §NAME§ (§THRESHOLD_DESC§), computed §PERIOD_ADVERB§ per organisation unit from the previous §THRESHOLD_WINDOW§. Values greater than this are considered outliers, and should be investigated.',
                 domainType: 'AGGREGATE',
                 id: '§DE_THRESHOLD_V2§',
                 name: 'DQ - §NAME§ outlier threshold (§THRESHOLD_DESC§)',
@@ -507,12 +605,11 @@ export const templateHybridOutlier = (): MetadataBundle => {
                 // outlier — inside subExpressions DHIS2 replaces null items
                 // with 0 except within isNull/isNotNull, so an unguarded
                 // comparison would flag every thresholdless value.
-                denominator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), 1, 0))',
+                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), 1, 0)) * ${guard}`,
                 denominatorDescription:
-                    'Orgunits reporting §NAME§ this month with an outlier threshold',
+                    'Orgunits reporting §NAME§ this §PERIOD§ with an outlier threshold',
                 description:
-                    'The percentage of orgunits (facilities) reporting a §NAME§ value this month whose value is an outlier, i.e. above the outlier threshold (§THRESHOLD_DESC§).',
+                    'The percentage of orgunits (facilities) reporting a §NAME§ value this §PERIOD§ whose value is an outlier, i.e. above the outlier threshold (§THRESHOLD_DESC§).',
                 id: '§IN_OUTLIER_PROP_V2§',
                 indicatorType: {
                     id: '§IN_TYPE§',
@@ -536,12 +633,11 @@ export const templateHybridOutlier = (): MetadataBundle => {
                 // aggregationType(MAX) instead of the default SUM keeps
                 // the denominator at 1 when aggregating, so higher levels
                 // show the SUM of the outlying values, not their average.
-                denominator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, 1, 0), 0)).aggregationType(MAX)',
+                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, 1, 0), 0)).aggregationType(MAX) * ${guard}`,
                 denominatorDescription:
                     'Orgunits reporting a §NAME§ value above the outlier threshold',
                 description:
-                    'The §NAME§ values that are outliers, i.e. above the outlier threshold (§THRESHOLD_DESC§), aggregated as the sum of those values. Blank when the value is not an outlier, and when the facility-month cannot be assessed (no value or no threshold).',
+                    'The §NAME§ values that are outliers, i.e. above the outlier threshold (§THRESHOLD_DESC§), aggregated as the sum of those values. Blank when the value is not an outlier, and when the facility-§PERIOD§ cannot be assessed (no value or no threshold).',
                 id: '§IN_OUTLIER_VAL_V2§',
                 indicatorType: {
                     // Factor 1: this indicator reports the value itself,
@@ -558,8 +654,7 @@ export const templateHybridOutlier = (): MetadataBundle => {
             },
             {
                 annualized: false,
-                denominator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), #{§DE_SOURCE§}, 0))',
+                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), #{§DE_SOURCE§}, 0)) * ${guard}`,
                 denominatorDescription:
                     '§NAME§ (values with an outlier threshold)',
                 description:
@@ -602,63 +697,132 @@ export const templateHybridOutlier = (): MetadataBundle => {
                 outputCombo: {
                     id: '§COC_DEFAULT§',
                 },
-                periodType: 'Monthly',
-                sequentialSampleCount: 12,
+                periodType,
+                sequentialSampleCount: profile.thresholdSamples,
                 sequentialSkipCount: 0,
             },
         ],
     }
 }
 
-export const templateHybridConsistency = (): MetadataBundle => {
+export const templateHybridConsistency = (
+    profile: PeriodProfile = MONTHLY
+): MetadataBundle => {
     return {
         indicators: [
             {
                 annualized: false,
                 decimals: 1,
-                denominator: `subExpression(if(${REPORTED_BEFORE_WINDOW} > 0 && ${REPORTED_IN_WINDOW} > 0, 1, 0))`,
+                denominator: `subExpression(if(${reportedBeforeWindow(profile)} > 0 && ${reportedInWindow(profile)} > 0, 1, 0)) * ${periodGuard(profile)}`,
                 denominatorDescription:
-                    'Orgunits reporting §NAME§ in any of the last 12 months, with 12+ months of reporting history',
+                    'Orgunits reporting §NAME§ in any of the last §CONS_WINDOW§, with §CONS_HISTORY§ of reporting history',
                 description:
-                    'The percentage of facilities that reported §NAME§ in all the previous 12 months, out of those facilities that reported §NAME§ in any of the previous 12 months.',
+                    'The percentage of facilities that reported §NAME§ in all the previous §CONS_WINDOW§, out of those facilities that reported §NAME§ in any of the previous §CONS_WINDOW§.',
                 id: '§IN_CONS_PROP_V2§',
                 indicatorType: {
                     id: '§IN_TYPE§',
                 },
-                name: 'DQ - §NAME§ facilities consistently reporting last 12 months (%)',
-                numerator: `subExpression(if(${REPORTED_IN_WINDOW} == 12, 1, 0))`,
+                name: 'DQ - §NAME§ facilities consistently reporting last §CONS_WINDOW§ (%)',
+                numerator: `subExpression(if(${reportedInWindow(profile)} == ${profile.consistencyWindow}, 1, 0))`,
                 numeratorDescription:
-                    'Orgunits reporting §NAME§ in all the last 12 months',
-                shortName: '§SHORTNAME§ reported 12 mnths (%)',
+                    'Orgunits reporting §NAME§ in all the last §CONS_WINDOW§',
+                shortName: '§SHORTNAME§ reported §CONS_WINDOW_SHORT§ (%)',
             },
         ],
     }
 }
 
-export const templateHybridCompleteness = (): MetadataBundle => {
+/**
+ * How the completeness numerator counts reporting:
+ * - 'count': counts stored values, `#{§DE_SOURCE§}.aggregationType(COUNT)`.
+ *   Used when there is at most one value per facility and period: a data
+ *   element without disaggregation, or one disaggregation (a single
+ *   monitored one, or the proxy). Correct for any query period, because
+ *   it counts facility-periods, and for data sets with an attribute
+ *   combination, whose expected reports are per facility and attribute
+ *   option.
+ * - 'any': a facility reports when any disaggregation has a value. Needs a
+ *   subExpression, which is evaluated per query period, so it carries the
+ *   period guard.
+ */
+export type CompletenessForm = 'count' | 'any'
+
+/** Text placeholder values for each completeness form. */
+export const COMPLETENESS_TEXT: Record<
+    CompletenessForm,
+    Record<string, string>
+> = {
+    count: {
+        '§COMPL_FORM§': 'count',
+        '§COMPL_NUM_DESC§': 'count of reported values',
+        '§COMPL_NOTE§':
+            ' Each value counts once per orgunit and period, so the indicator is correct for any period.',
+        '§COMPL_NUM_TEXT§': 'count of reported values',
+    },
+    any: {
+        '§COMPL_FORM§': 'any',
+        '§COMPL_NUM_DESC§': 'count of orgunits reporting',
+        // The 1.0.x text: 1.0.x configurations match this form.
+        '§COMPL_NOTE§':
+            ' An orgunit counts as reporting if it has a value for any disaggregation.',
+        '§COMPL_NUM_TEXT§': 'count of reporting orgunits',
+    },
+}
+
+export const templateHybridCompleteness = (
+    profile: PeriodProfile = MONTHLY,
+    form: CompletenessForm = 'any'
+): MetadataBundle => {
+    const expected = 'R{§DS_SOURCE§.EXPECTED_REPORTS}'
     return {
         indicators: [
             {
                 annualized: false,
-                denominator: 'R{§DS_SOURCE§.EXPECTED_REPORTS}',
+                denominator:
+                    form === 'count'
+                        ? expected
+                        : `${expected} * ${periodGuard(profile)}`,
                 denominatorDescription: '§NAME_DS§ - Expected reports',
                 description:
-                    '§NAME§ data element completeness, defined as 100 x (count of orgunits reporting)/(expected reports). An orgunit counts as reporting if it has a value for any disaggregation.',
+                    '§NAME§ data element completeness, defined as 100 x (§COMPL_NUM_DESC§)/(expected reports).§COMPL_NOTE§',
                 id: '§IN_COMPL_V2§',
                 indicatorType: {
                     id: '§IN_TYPE§',
                 },
                 name: 'DQ - §NAME§ data element completeness (%)',
-                numerator: 'subExpression(if(isNotNull(#{§DE_SOURCE§}), 1, 0))',
-                numeratorDescription: '§NAME§ count of reporting orgunits',
+                numerator:
+                    form === 'count'
+                        ? '#{§DE_SOURCE§}.aggregationType(COUNT)'
+                        : 'subExpression(if(isNotNull(#{§DE_SOURCE§}), 1, 0))',
+                numeratorDescription: '§NAME§ §COMPL_NUM_TEXT§',
                 shortName: '§SHORTNAME§ completeness (%)',
             },
         ],
     }
 }
 
+/**
+ * Substitute stored placeholder values into a template. Two passes: a
+ * value can itself contain placeholders (the threshold generator holds
+ * §DE_SOURCE§).
+ */
+export const fillTemplate = (
+    template: MetadataBundle,
+    values: Record<string, unknown>
+): MetadataBundle => {
+    let text = JSON.stringify(template)
+    for (let pass = 0; pass < 2; pass++) {
+        for (const [key, value] of Object.entries(values)) {
+            if (key.startsWith('§') && typeof value === 'string') {
+                text = text.split(key).join(value)
+            }
+        }
+    }
+    return JSON.parse(text) as MetadataBundle
+}
+
 /** Threshold generator expressions per outlier method (k substituted in). */
-export const thresholdGenerator = (
+const rawThresholdGenerator = (
     method: 'modZ' | 'sd',
     k: string
 ): { expression: string; description: string; strategy: string } => {
@@ -677,5 +841,20 @@ export const thresholdGenerator = (
         expression: `avg(#{§DE_SOURCE§}) + (${k} * stddevPop(#{§DE_SOURCE§}))`,
         description: `mean + ${k} SD`,
         strategy: 'SKIP_IF_ALL_VALUES_MISSING',
+    }
+}
+
+export const thresholdGenerator = (
+    method: 'modZ' | 'sd',
+    k: string,
+    profile: PeriodProfile = MONTHLY
+): { expression: string; description: string; strategy: string } => {
+    const raw = rawThresholdGenerator(method, k)
+    return {
+        ...raw,
+        // No threshold until the facility has minSamples values in the
+        // window. The 0 is not stored (the threshold data element has
+        // zeroIsSignificant false), so the period is not assessable.
+        expression: `if(count(#{§DE_SOURCE§}) >= ${profile.minSamples}, ${raw.expression}, 0)`,
     }
 }
