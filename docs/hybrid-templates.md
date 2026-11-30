@@ -170,9 +170,18 @@ outlier configuration.
   values), and the COUNT items count it only if _Include zero data values in
   analytics tables_ is on. The predictor part is not tested with v1.5.
 - **Removal:** DHIS2 refuses to delete a data element with stored values
-  (E4030, `DataValueChangelog`). After the predictors have run, removal
-  deletes indicators and predictors and leaves the data elements; their names
-  block re-creating the configuration until they are deleted by hand.
+  (E4030, `DataValueChangelog`). Removal then renames it to
+  `DQ - (removed) <name> [<UID>]` (out of the app's group), so the same data
+  element can be configured again. `POST /api/maintenance/dataPruning/dataElements/<UID>`
+  deletes its values and change log; then the data element can be deleted
+  (tested on 2.43.2.1).
+- **Multi-predictor runs on 2.43.2.1:** a group run, or a scheduler job by
+  group or predictor list, stops after the first predictor that writes a
+  value; the later ones fail with `could not initialize proxy
+[org.hisp.dhis.expression.Expression#…] - no Session`, and the job ends
+  COMPLETED. Single-predictor runs work. Reproduced without the app;
+  `cacheClear` and a Tomcat restart do not help. Not yet checked in Jira or
+  on other versions. The user docs give the check and the workaround.
 - **Attribute option combos:** predictors run per option, so outliers are
   assessed per option. Per-option indicator values are not tested.
 - **Doris:** no subExpression, so DHIS2-21793 should not apply; not tested.

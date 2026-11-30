@@ -38,6 +38,24 @@ All notable changes to this project will be documented in this file.
   the objects of configurations from before 1.0. `docs/hybrid-templates.md`
   describes the new design.
 
+### Fixed
+
+- **Removal with metadata** renames the data elements that DHIS2 does not
+  delete (stored values or their change log, E4030) to
+  `DQ - (removed) <name> [<UID>]` and removes them from the tool's group, so
+  the same data element can be configured again. The message lists the new
+  names. The user docs explain how to delete them later.
+- The preview no longer crashes on an instance without a percentage (factor 100) indicator type; it says which indicator type is missing.
+
+### Known issues
+
+- On DHIS2 2.43.2.1, a run of several predictors (a predictor group, a
+  scheduler job, or a list of predictors) stops after the first predictor
+  that writes a value: the later ones fail with `could not initialize proxy
+[org.hisp.dhis.expression.Expression#…] - no Session`, while the job ends
+  as completed. The user docs explain how to check a run and how to run the
+  predictors one at a time. Other versions not tested yet.
+
 ### Notes for upgrading from 1.0.x and 1.1.0
 
 - On the Configuration tab, click **Update configuration** on each card.

@@ -162,6 +162,22 @@ The flags job must cover the last complete period: three months for monthly data
 
 The jobs run the predictors of every period type. The metrics show values after the first run of both jobs, followed by an analytics table update.
 
+### Check that every predictor ran { #tool-dq-helper-check-runs }
+
+> **Warning**
+>
+> On DHIS2 2.43.2.1, a run of several predictors stops after the first predictor that writes a value. Every later predictor fails with the error `could not initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`. The job still ends as completed, and a run through the API answers "OK". Because new data arrive every day, most predictors of a nightly job then do not run. This happens with predictor groups and with lists of predictors, in jobs and in the API. Other DHIS2 versions have not been tested yet.
+
+To check a job:
+
+1. Open `<your server>/api/jobConfigurations/<job ID>/progress` after the job has run. To find the job ID, open `<your server>/api/jobConfigurations?filter=jobType:eq:PREDICTOR&fields=id,name`.
+2. Look for items with `"status": "ERROR"`. If there are none, every predictor ran.
+
+If predictors failed, run them one at a time. A run of one predictor always works:
+
+- **In the Scheduler app:** add one **Predictor** job for each predictor, in a job queue: the threshold predictors first, then the flag predictors, then the analytics table update. A configuration has 4 or 5 predictors.
+- **With a script:** call `POST /api/predictors/<predictor ID>/run?startDate=…&endDate=…` for each predictor of the threshold group, then for each predictor of the flags group.
+
 ### Fill in past periods { #tool-dq-helper-backfill }
 
 The predictors store values only for the periods that they have run for. A new configuration, or a configuration updated from version 1.1, has no flags for past periods. Past quarters and years are blank or incomplete until you run the predictors for those periods.
@@ -170,12 +186,18 @@ The predictors store values only for the periods that they have run for. A new c
 >
 > Running predictors for many years at once can overload a national server. A one-off run of thresholds for six years took a national server with about 13,000 facilities down. Run one year at a time, outside working hours.
 
-1. Run the predictor group **DQ - Data quality predictors (thresholds)** for one year, for example from 1 January to 31 December 2024.
-2. Run the predictor group **DQ - Data quality predictors (flags)** for the same year.
+1. Run each predictor of the group **DQ - Data quality predictors (thresholds)** for one year, for example from 1 January to 31 December 2024.
+2. Run each predictor of the group **DQ - Data quality predictors (flags)** for the same year.
 3. Repeat steps 1 and 2 for each year that you need annual figures for.
 4. Run the analytics table update.
 
-You can run a predictor group in the **Data Administration** app, or with the API: `POST /api/predictorGroups/{id}/run?startDate=2024-01-01&endDate=2024-12-31`. Find the group IDs in the **Maintenance** app.
+To run one predictor, use the API: `POST /api/predictors/<predictor ID>/run?startDate=2024-01-01&endDate=2024-12-31`. The answer says how many predictions it generated. Find the predictor IDs in the **Maintenance** app, or on the card on the **Configuration** tab (**Show details**).
+
+You can also run a whole predictor group, in the **Data Administration** app or with `POST /api/predictorGroups/<group ID>/run?startDate=…&endDate=…`. On DHIS2 2.43.2.1 such a run can stop early (see [Check that every predictor ran](#tool-dq-helper-check-runs)). To check a group run:
+
+1. Note the number of predictions in the answer.
+2. Run the group again for the same period.
+3. If the number is the same, the first run was complete. If it is higher, the first run stopped early. Repeat the run until the number stays the same, or run the predictors one at a time.
 
 ## Review the configurations { #tool-dq-helper-review }
 
@@ -223,7 +245,18 @@ The tool deletes the metadata of a metric only if every object of that metric pa
 
 If an object fails a check, the tool keeps all the metadata of that metric and says why. If DHIS2 refuses a delete, for example because a dashboard item uses an indicator, the tool reports which object type failed.
 
-DHIS2 does not delete a data element that has stored values, or a change log of stored values. After the predictors have run, the tool deletes the indicators and the predictors, and reports that the data elements could not be deleted. The data elements stay in DHIS2 without a configuration. Their names block a new configuration of the same data element until you delete them, or their values, in DHIS2.
+DHIS2 does not delete a data element that has stored values, or a change log of stored values. After the predictors have run, this is the case for the threshold and flag data elements. The tool then renames each of them to `DQ - (removed) <old name> [<UID>]`, with a short name that starts with `removed <UID>`, and removes it from the tool's data element group. The message after the removal lists the new names. You can then configure the same data element again.
+
+The renamed data elements keep their stored values, which analytics still includes. To delete one later:
+
+> **Warning**
+>
+> The next step deletes all stored values of the data element and their change log. It cannot be undone.
+
+1. Delete its values and change log with the API: `POST /api/maintenance/dataPruning/dataElements/<UID>`.
+2. In the **Maintenance** app, delete the data element.
+
+Find the renamed data elements in the **Maintenance** app by searching for `DQ - (removed)`.
 
 For "any disaggregation", the completeness indicator uses the **Reported (total)** data element of the outlier metric. If the completeness indicator is not deleted, the tool also keeps that data element and its predictor, so the indicator keeps working.
 
@@ -282,19 +315,28 @@ Hints for the conversion:
 
         Outliers stored before the change still follow the old threshold method until you run the predictors again for those periods. The tool does not track a configuration converted this way.
 
-    - **Remove and configure again.** On the card, click **Remove** and tick **Also delete the generated DHIS2 metadata**, then configure the data element again. The new indicators have new UIDs, so charts and dashboards must be updated. The stored history is lost; fill in past periods again (see [Fill in past periods](#tool-dq-helper-backfill)). The import is blocked while objects with the same names exist.
+    - **Remove and configure again.** On the card, click **Remove** and tick **Also delete the generated DHIS2 metadata**, then configure the data element again. The new indicators have new UIDs, so charts and dashboards must be updated. The stored history is lost; fill in past periods again (see [Fill in past periods](#tool-dq-helper-backfill)). The import is blocked while objects with the same names exist. Data elements that DHIS2 cannot delete are renamed (see [Remove a configuration](#tool-dq-helper-remove)).
 
 ## Known limitations { #tool-dq-helper-limitations }
 
 - Only monthly and quarterly data sets are supported. Other period types, for example weekly or yearly, are disabled in the form.
 - **Stored values can go out of date.** Late or edited data change the thresholds of the next 12 months (8 quarters), and the consistency flags of the next 12 months (4 quarters). The flags job recalculates only its own window. Outlier and consistency flags of older periods can disagree with the current data and thresholds. If those figures matter, run the predictor groups again for the older periods. When a run gives no value any more, DHIS2 marks the stored value as deleted, and analytics ignores it.
-- **Zeros in the source data element.** The flag data elements never store zeros, and the metrics do not depend on them. A reported 0 in the source data element counts as reported only if the source data element stores zeros (`zeroIsSignificant` is true). If it does not, a reported 0 counts as not reported in every metric. If it does, the predictor flags (consistency, and **Reported (total)**) count the 0. The value counts (completeness, and **Values that are outliers (%)** without **Reported (total)**) count it only if the system setting **Include zero data values in analytics tables** is also on. The behaviour of the predictors with zeros has not been tested with this version.
+- **Zeros.** The tool does not need stored zeros, and it does not need zeros in analytics. The flag data elements never store zeros, and no metric depends on them. You do not need to change any zero setting for the tool. A reported 0 in the source data element counts as not reported, because by default DHIS2 does not store it.
+
+    A country can choose to store zeros for a source data element (`zeroIsSignificant` in the data element) and to include them in analytics (the system setting **Include zero data values in analytics tables**). This changes the metrics:
+
+    - With stored zeros, the predictor flags (consistency, and **Reported (total)**) count a reported 0 as reported.
+    - The value counts (completeness, and **Values that are outliers (%)** without **Reported (total)**) count a reported 0 only if the system setting is also on.
+
+    The behaviour of the predictors with stored zeros has not been tested with this version.
+
 - Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The predictors calculate thresholds and flags for each attribute option. Expected reports exist only where the category options are assigned to the organisation unit, so completeness can be above 100 % where data are entered for an option that is not assigned. Values by attribute option have not been tested with this version. The preview shows a warning for such data sets.
 - Completeness counts every value of the data element, but uses the expected reports of the chosen data set only. If the data element is also collected through another data set, completeness can be higher than 100 %.
 - The indicators no longer use `subExpression()`, so the Doris analytics database problem of version 1.1 ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)) should not apply. This version has not been tested with Doris.
 - With the modified Z-score, a facility that reported the same value in every period of the window has a threshold equal to that value, so any increase is an outlier. Use standard deviations for such data.
 - Storage: each configuration stores about 4 to 5 values for each facility and period with data. The "reported in any" flag continues for 12 months (4 quarters) after a facility's last report.
-- DHIS2 does not delete data elements with stored values. See [Remove a configuration](#tool-dq-helper-remove).
+- DHIS2 does not delete data elements with stored values. The tool renames them instead. See [Remove a configuration](#tool-dq-helper-remove).
+- On DHIS2 2.43.2.1, runs of several predictors stop after the first predictor that writes a value. See [Check that every predictor ran](#tool-dq-helper-check-runs).
 - Configurations cannot be moved between instances. The data store holds UIDs, which differ between instances.
 - The tool sets no `code` on the metadata it creates, so it does not check codes for conflicts.
 - Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 v43 their consistency and outlier counts stop updating, because predictors that use only the selected organisation unit level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966), still present in 2.43.2.1). See [Convert a configuration from before version 1.0](#tool-dq-helper-convert-legacy).
