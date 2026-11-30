@@ -11,12 +11,12 @@ this design replaces.
 
 ## History, in short
 
-| Version | Layout                                                                                       | Problem                                                                                                                                                              |
-| ------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| < 1.0   | Up to 8 predictors and 8 data elements per data element, chained, stored flags               | `organisationUnitDescendants: SELECTED` writes nothing on 2.43 (DHIS2-21966); outlier generator compared against a missing threshold as 0; many intermediate objects |
-| 1.0     | "Hybrid": 1 threshold predictor; the metrics are `subExpression()` indicators                | A subexpression is evaluated per facility per _query_ period: correct only in the data set's own period type                                                         |
-| 1.1     | As 1.0, plus a `[days]` period guard (blank in longer periods) and COUNT completeness        | DQ reviews are quarterly and annual; blank is not good enough                                                                                                        |
-| 1.2     | **v1.5**: the 1.1 threshold, plus stored per-facility flags that the indicators count or sum | Stored values can go out of date outside the job window (see "Limits")                                                                                               |
+| Version | Layout                                                                                       | Problem                                                                                                                                                                                                        |
+| ------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| < 1.0   | Up to 8 predictors and 8 data elements per data element, chained, stored flags               | `organisationUnitDescendants: SELECTED` writes nothing on 2.43.0–2.43.2.1 (DHIS2-21966, fixed for the next 2.43 patch); outlier generator compared against a missing threshold as 0; many intermediate objects |
+| 1.0     | "Hybrid": 1 threshold predictor; the metrics are `subExpression()` indicators                | A subexpression is evaluated per facility per _query_ period: correct only in the data set's own period type                                                                                                   |
+| 1.1     | As 1.0, plus a `[days]` period guard (blank in longer periods) and COUNT completeness        | DQ reviews are quarterly and annual; blank is not good enough                                                                                                                                                  |
+| 1.2     | **v1.5**: the 1.1 threshold, plus stored per-facility flags that the indicators count or sum | Stored values can go out of date outside the job window (see "Limits")                                                                                                                                         |
 
 The decision record is `dq-config-v15.md` and `decisions-2026-11-26.md`
 (round 5) in the project folder, outside this repository.
@@ -165,27 +165,38 @@ outlier configuration.
 - **Re-runs remove stale values:** when a re-run gives 0 or skips, DHIS2
   soft-deletes the stored value, which analytics ignores (2.43.2.1, monthly
   and quarterly, in and outside data sets).
-- **Zeros in the source.** A reported 0 counts only if the source data element
-  stores zeros. Then the predictor flags count it (predictors read stored
-  values), and the COUNT items count it only if _Include zero data values in
-  analytics tables_ is on. The predictor part is not tested with v1.5.
+- **Zeros in the source.** The tool needs neither stored zeros nor zeros in
+  analytics; flag data elements never store zeros. If a country stores zeros
+  for the source, the predictor flags count a reported 0, and the COUNT items
+  count it only if _Include zero data values in analytics tables_ is on.
+  Tested with the setting off and on (100/100 on 2.41–2.43).
 - **Removal:** DHIS2 refuses to delete a data element with stored values
   (E4030, `DataValueChangelog`). Removal then renames it to
   `DQ - (removed) <name> [<UID>]` (out of the app's group), so the same data
   element can be configured again. `POST /api/maintenance/dataPruning/dataElements/<UID>`
   deletes its values and change log; then the data element can be deleted
   (tested on 2.43.2.1).
-- **Multi-predictor runs on 2.43.2.1:** a group run, or a scheduler job by
-  group or predictor list, stops after the first predictor that writes a
-  value; the later ones fail with `could not initialize proxy
+- **Multi-predictor runs on 2.43.0–2.43.2.1:** a group run, or a scheduler
+  job by group or predictor list, stops after the first predictor that writes
+  values; the later ones fail with `could not initialize proxy
 [org.hisp.dhis.expression.Expression#…] - no Session`, and the job ends
-  COMPLETED. Single-predictor runs work. Reproduced without the app;
-  `cacheClear` and a Tomcat restart do not help. Not yet checked in Jira or
-  on other versions. The user docs give the check and the workaround.
+  COMPLETED. Not on 2.41.11 or 2.42.7.1. Probable cause: `session.clear()` in
+  `HibernateDataEntryStore.upsertValues` (DHIS2-19679). Single-predictor runs
+  work, so the docs tell 2.43 users to schedule one predictor per job. No UI
+  change (maintainer decision). [Jira issue to be added]
 - **Attribute option combos:** predictors run per option, so outliers are
-  assessed per option. Per-option indicator values are not tested.
-- **Doris:** no subExpression, so DHIS2-21793 should not apply; not tested.
-- **Storage:** about 4 to 5 stored values per facility-period with data.
+  assessed per option. Values are correct per option (dimension and filter)
+  and in total.
+- **Doris:** works (no subExpression, so DHIS2-21793 does not apply).
+- **Storage and run time:** 2.5–3.6 stored values per reported facility-month,
+  thresholds included (flags about 1.2–2 × thresholds). Measured on 2.42.7.1,
+  8,783 facilities, 2025, two configurations: threshold predictor 41–52 s per
+  year (14–16 s for 3 months), all flag predictors 19–35 s per year (12–18 s
+  for 3 months); analytics +48 % after adding 731,045 values; every indicator
+  query 2.3 s or less (1.1.0: 9–20 s for facilities × 12 months).
+  Extrapolation (not measured) to about 13,000 facilities and 21
+  configurations, predictors one after another: nightly 27–36 min (flags 6–9
+  min of that), backfill 31–45 min per year.
 
 ## Validation trail
 
@@ -201,5 +212,11 @@ outlier configuration.
   in every facility-period; the five indicators matched in 280 of 280
   comparisons (two months, two quarters, two years; country and district).
 - e2e suite (`e2e/run.sh`) on 2.43.2.1: 30 of 30.
-- Not tested: 2.41 and 2.42; per-AOC values; Doris; zeros in the source;
-  flags-job runtime at national scale; financial years.
+- Test matrix (30 November 2026, `v15-tests` in the project folder), tool
+  1.2.0 on 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL: values 280/280,
+  per attribute option 560/560, zeros in the source (analytics setting off
+  and on) 100/100, financial years and six-monthly 200/200, period as filter
+  190/190 (no E7152), e2e 30/30 on each. Doris on 2.42.7.1 and 2.43.2.1:
+  280/280.
+- Not tested: per-option values on Doris with the tool's metadata; weekly (not
+  supported).

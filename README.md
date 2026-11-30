@@ -15,7 +15,16 @@ The user documentation is in [docs/user/](docs/user/tool-dq-helper.md). It cover
 
 DHIS2 2.41 and later (`minDHIS2Version` in `d2.config.js`). The end-to-end suite in `e2e/` runs on the last three DHIS2 majors.
 
-Version 1.2.0 was tested on DHIS2 2.43.2.1 (end-to-end suite, and a value check against an independent calculation). It has not been tested on 2.41 and 2.42 yet.
+Version 1.2.0 was tested on DHIS2 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL, and on 2.42.7.1 and 2.43.2.1 with Doris (end-to-end suite, and values against an independent calculation).
+
+### Known issue on DHIS2 2.43
+
+In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors stops after the first predictor that writes values. The later predictors fail with `could not initialize proxy … no Session`, but the job still ends as completed. DHIS2 2.41 and 2.42 are not affected. [Jira issue to be added]
+
+- Schedule one predictor in each **Predictor** job, in a job queue (thresholds first, then flags, then analytics), or run the predictors one at a time with `POST /api/predictors/<id>/run`.
+- Check a job with `GET /api/jobConfigurations/<id>/progress`: there must be no items with status `ERROR`.
+
+See [Schedule the predictor jobs](docs/user/tool-dq-helper.md#tool-dq-helper-schedule) in the user documentation.
 
 ## Prerequisites
 

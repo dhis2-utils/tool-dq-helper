@@ -93,7 +93,13 @@ src/
 ## DHIS2 compatibility
 
 - `minDHIS2Version: 2.41` (d2.config.js). The e2e suite runs on the last
-  three majors. 1.2.0 was tested on 2.43.2.1 only.
+  three majors. 1.2.0 was tested on 2.41.11, 2.42.7.1 and 2.43.2.1
+  (PostgreSQL) and on 2.42.7.1 and 2.43.2.1 with Doris.
+- DHIS2 2.43.0–2.43.2.1: multi-predictor runs stop after the first
+  predictor that writes values ("no Session"; job ends COMPLETED). The
+  docs tell users to schedule one predictor per job on 2.43; no UI change
+  (maintainer decision). DHIS2-21966 (SELECTED) is fixed for the next 2.43
+  patch (dhis2-core #26267), still present in 2.43.2.1.
 - The app manages these named objects (find-or-create at initialisation):
   user group "DQ - DQ Config Admin", data element group
   "DQ - Data quality data elements", indicator group

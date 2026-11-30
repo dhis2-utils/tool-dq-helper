@@ -49,12 +49,13 @@ All notable changes to this project will be documented in this file.
 
 ### Known issues
 
-- On DHIS2 2.43.2.1, a run of several predictors (a predictor group, a
-  scheduler job, or a list of predictors) stops after the first predictor
-  that writes a value: the later ones fail with `could not initialize proxy
-[org.hisp.dhis.expression.Expression#…] - no Session`, while the job ends
-  as completed. The user docs explain how to check a run and how to run the
-  predictors one at a time. Other versions not tested yet.
+- In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors (a predictor
+  group, a scheduler job, or a list of predictors) stops after the first
+  predictor that writes values: the later ones fail with `could not
+initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
+  while the job ends as completed. 2.41 and 2.42 are not affected. On 2.43,
+  schedule one predictor per job in a queue; the user docs explain this and
+  how to check a job. [Jira issue to be added]
 
 ### Notes for upgrading from 1.0.x and 1.1.0
 
@@ -62,7 +63,15 @@ All notable changes to this project will be documented in this file.
 - Schedule the flags job after the thresholds job, before analytics.
 - Past periods have no flags until you run the threshold group and then the
   flags group for them, one year at a time, outside working hours.
-- Tested on DHIS2 2.43.2.1 only. Not tested on 2.41 and 2.42.
+- On DHIS2 2.43, schedule one predictor per job (see Known issues).
+
+### Tested
+
+- DHIS2 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL: values against an
+  independent calculation (also by attribute option, with zeros in the
+  source, in financial years and six-monthly periods, and with the period as
+  a filter), and the end-to-end suite (30 of 30 on each).
+- Doris on 2.42.7.1 and 2.43.2.1: values as with PostgreSQL.
 
 ### Security
 
