@@ -14,6 +14,7 @@ import {
     labelForPlaceholder,
     templateToRegex,
 } from './labels'
+import { updateObjects } from './threshold'
 import type {
     BaseConfig,
     CheckType,
@@ -39,6 +40,8 @@ interface CheckEvaluation {
     candidates: Candidate[]
     deleted?: boolean
     deleteError?: string
+    // Data elements DHIS2 would not delete, renamed (new names)
+    renamed?: string[]
 }
 
 const ENDPOINT_BY_KIND: Record<MetadataKind, string> = {
@@ -354,6 +357,76 @@ const evaluateCheckForDeletion = async (
     return { ok: true, failures: [], candidates }
 }
 
+/** Name prefix for data elements that removal could not delete. */
+export const REMOVED_PREFIX = 'DQ - (removed) '
+const NAME_MAX = 230
+const SHORT_NAME_MAX = 50
+
+/**
+ * The new name and short name of a data element that removal could not
+ * delete. The UID keeps both unique, also when the same data element is
+ * configured and removed again; the old text is cut to fit the limits.
+ */
+export const removedNames = (object: {
+    id: string
+    name: string
+    shortName?: string
+}): { name: string; shortName: string } => {
+    const rest = object.name.startsWith('DQ - ')
+        ? object.name.slice('DQ - '.length)
+        : object.name
+    const suffix = ` [${object.id}]`
+    const name =
+        REMOVED_PREFIX +
+        rest.slice(0, NAME_MAX - REMOVED_PREFIX.length - suffix.length) +
+        suffix
+    const shortName = `removed ${object.id} ${object.shortName || ''}`
+        .trim()
+        .slice(0, SHORT_NAME_MAX)
+    return { name, shortName }
+}
+
+/**
+ * Delete data elements one by one. DHIS2 refuses to delete a data element
+ * that has stored values or a change log of them (E4030), which is the
+ * case for every flag after the predictors have run. Such data elements
+ * are renamed instead, so that the source data element can be configured
+ * again; the caller has already removed them from the app's groups.
+ */
+const deleteOrRenameDataElements = async (
+    api: D2Api,
+    ids: string[]
+): Promise<string[]> => {
+    const kept: string[] = []
+    for (const id of ids) {
+        try {
+            // oxlint-disable-next-line no-await-in-loop -- one data element at a time, so one refusal does not block the others
+            await api.post(
+                'metadata',
+                { dataElements: [{ id }] },
+                { importStrategy: 'DELETE', atomicMode: 'ALL' }
+            )
+        } catch {
+            kept.push(id)
+        }
+    }
+    if (kept.length === 0) {
+        return []
+    }
+    const renamed: string[] = []
+    await updateObjects(api, {
+        endpoint: 'dataElements',
+        ids: kept,
+        mutate: (object) => {
+            const names = removedNames(object)
+            object.name = names.name
+            object.shortName = names.shortName
+            renamed.push(names.name)
+        },
+    })
+    return renamed
+}
+
 const configIds = (config: PlaceholderConfig, keys: string[]): string[] =>
     keys
         .map((key) => config[key])
@@ -660,8 +733,22 @@ const deleteCheckedMetadata = async (
                     { importStrategy: 'DELETE', atomicMode: 'ALL' }
                 )
             } catch (deleteError) {
+                if (kind === 'dataElement') {
+                    try {
+                        // oxlint-disable-next-line no-await-in-loop -- see above
+                        result.renamed = await deleteOrRenameDataElements(
+                            api,
+                            idsForKind.map((item) => item.id)
+                        )
+                        continue
+                    } catch (renameError) {
+                        deleteFailReason =
+                            kind + 's: ' + errorMessage(renameError)
+                    }
+                } else {
+                    deleteFailReason = kind + 's: ' + errorMessage(deleteError)
+                }
                 deleteFailed = true
-                deleteFailReason = kind + 's: ' + errorMessage(deleteError)
             }
         }
         result.deleted = !deleteFailed
@@ -681,7 +768,12 @@ const summarise = (perCheckResults: CheckResults): DeleteOutcome => {
             continue
         }
         const label = checkTypeLabel(checkType)
-        if (result.deleted) {
+        if (result.deleted && result.renamed && result.renamed.length > 0) {
+            hasWarnings = true
+            summaryParts.push(
+                `${label} metadata: deleted, except ${result.renamed.length} data element(s) with stored values, renamed to: ${result.renamed.map((name) => `'${name}'`).join(', ')}.`
+            )
+        } else if (result.deleted) {
             summaryParts.push(`${label} metadata: deleted.`)
         } else if (result.deleteError) {
             hasWarnings = true

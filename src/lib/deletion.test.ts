@@ -1,4 +1,4 @@
-import { deleteConfiguration } from './deletion'
+import { deleteConfiguration, removedNames } from './deletion'
 import { collectTemplateEntries } from './labels'
 import {
     COMPLETENESS_TEXT,
@@ -432,7 +432,11 @@ describe('deleteConfiguration (stored flags)', () => {
         }
     }
 
-    const makeFlagsApi = (renamed: string | null = null): FakeApi => {
+    const makeFlagsApi = (
+        renamed: string | null = null,
+        // Data elements DHIS2 refuses to delete (stored values, E4030)
+        undeletable: string[] = []
+    ): FakeApi => {
         const bundle = objects(renamed)
         const byFilter = (
             list: MetadataObject[] | undefined,
@@ -482,6 +486,20 @@ describe('deleteConfiguration (stored flags)', () => {
                 }
                 throw new Error(`Unexpected GET ${resource}`)
             },
+            onPost: (resource, data, params) => {
+                const posted = (
+                    (data as { dataElements?: { id: string }[] })
+                        .dataElements || []
+                ).map((item) => item.id)
+                if (
+                    resource === 'metadata' &&
+                    params?.importStrategy === 'DELETE' &&
+                    posted.some((id) => undeletable.includes(id))
+                ) {
+                    throw new Error('E4030 DataValueChangelog')
+                }
+                return { status: 'OK' }
+            },
         })
     }
 
@@ -527,6 +545,39 @@ describe('deleteConfiguration (stored flags)', () => {
         expect(members[1]).not.toContain(ids.anyPd)
     })
 
+    it('renames the data elements that DHIS2 does not delete', async () => {
+        const fake = makeFlagsApi(null, [ids.outDe, ids.thrDe])
+        const outcome = await runFlags(fake)
+        expect(outcome.hasWarnings).toBe(true)
+        expect(outcome.message).toContain(
+            'Outliers metadata: deleted, except 2'
+        )
+        expect(outcome.message).toContain(
+            `'DQ - (removed) Foo value if outlier [${ids.outDe}]'`
+        )
+        // The other outlier data element was deleted one by one
+        expect(deletedIds(fake)).toContain(ids.repDe)
+        const renames = fake
+            .find('post', 'metadata')
+            .filter((call) => call.params?.importStrategy === undefined)
+            .flatMap(
+                (call) =>
+                    (call.data as { dataElements?: MetadataObject[] })
+                        .dataElements || []
+            )
+        expect(renames.map((object) => object.id).toSorted()).toEqual(
+            [ids.outDe, ids.thrDe].toSorted()
+        )
+        for (const object of renames) {
+            expect(object.name.startsWith('DQ - (removed) Foo')).toBe(true)
+            expect(object.shortName?.startsWith(`removed ${object.id}`)).toBe(
+                true
+            )
+        }
+        // Consistency data elements were deleted as usual
+        expect(outcome.message).toContain('Consistency metadata: deleted.')
+    })
+
     it('keeps the reported flag when the completeness indicator stays', async () => {
         const fake = makeFlagsApi(ids.compl)
         const outcome = await runFlags(fake)
@@ -537,5 +588,24 @@ describe('deleteConfiguration (stored flags)', () => {
         expect(deleted).not.toContain(ids.repPd)
         expect(deleted).toContain(ids.outDe)
         expect(deleted).toContain(ids.allDe)
+    })
+})
+
+describe('removedNames', () => {
+    it('keeps names within the limits and unique by UID', () => {
+        const long = {
+            id: 'AbcDe000001',
+            name: `DQ - ${'X'.repeat(240)}`,
+            shortName: 'Y'.repeat(50),
+        }
+        const names = removedNames(long)
+        expect(names.name.length).toBeLessThanOrEqual(230)
+        expect(names.name.startsWith('DQ - (removed) XXX')).toBe(true)
+        expect(names.name.endsWith(' [AbcDe000001]')).toBe(true)
+        expect(names.shortName.length).toBeLessThanOrEqual(50)
+        expect(names.shortName.startsWith('removed AbcDe000001 YYY')).toBe(true)
+        const other = removedNames({ ...long, id: 'AbcDe000002' })
+        expect(other.name).not.toBe(names.name)
+        expect(other.shortName).not.toBe(names.shortName)
     })
 })
