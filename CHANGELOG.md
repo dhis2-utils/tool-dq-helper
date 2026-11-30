@@ -2,7 +2,49 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.2.0 — 2026-11-30
+
+### Changed
+
+- **Stored flags ("v1.5").** The predictors now store, for each facility and
+  period, the outlier value, whether the facility reported in all and in any
+  of the last 12 months (4 quarters), and, for the total of a disaggregated
+  data element, whether the facility reported. The indicators count or sum
+  these flags, so all five metrics are correct in quarters, six-month periods
+  and years. The `subExpression()` indicators and the period guard of 1.1.0
+  are gone.
+- A configuration now has 4 predictors, 4 data elements and 5 indicators
+  (5, 5 and 5 for a total of a disaggregated data element). The flag data
+  elements are not in any data set and never store zeros.
+- Two predictor jobs before analytics: the thresholds group (relative start
+  -365 days), then the new flags group **DQ - Data quality predictors
+  (flags)** (relative start -92 days, -183 days for quarterly data sets).
+  The tool creates the flags group when it opens on an existing install.
+- Values in the period type of the data set differ from 1.1.0: consistency
+  has no history check (new facilities count as not consistent), outliers
+  (%) and excluding outliers (%) include values without a threshold, and the
+  indicators show 0 % instead of no value where values were reported but
+  nothing is stored. Thresholds and outliers are calculated per attribute
+  option.
+- **Update configuration** (was **Update expressions**) on the Configuration
+  tab now also updates 1.1.0 configurations: it adds the flag predictors and
+  data elements and rewrites the indicators in place. Indicator names and
+  UIDs, and the threshold objects, are kept. The marker is now **Outdated
+  configuration**.
+- The preview explains the predictor jobs and how to fill in past periods.
+  The attribute combination warning describes the new behaviour.
+- User documentation: stored flags, scheduling, filling in past periods,
+  differences from 1.1.0, limits, updating 1.x configurations, and adopting
+  the objects of configurations from before 1.0. `docs/hybrid-templates.md`
+  describes the new design.
+
+### Notes for upgrading from 1.0.x and 1.1.0
+
+- On the Configuration tab, click **Update configuration** on each card.
+- Schedule the flags job after the thresholds job, before analytics.
+- Past periods have no flags until you run the threshold group and then the
+  flags group for them, one year at a time, outside working hours.
+- Tested on DHIS2 2.43.2.1 only. Not tested on 2.41 and 2.42.
 
 ### Security
 

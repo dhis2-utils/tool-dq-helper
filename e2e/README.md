@@ -11,12 +11,13 @@ The suite follows the end-to-end contract in [reference-tool-conventions TESTING
 2. Creates a data element in each of three data sets: monthly, quarterly and weekly. Each data set is assigned to two organisation units. All names start with `E2E dq-helper` and a run id.
 3. In the browser: opens the app, initialises the data store if needed, and checks that the weekly data set is disabled.
 4. Configures the monthly data element, previews and imports.
-5. Checks on the server: the 5 indicators, the predictor and the data element exist, the predictor and the consistency indicator use the monthly windows, completeness counts values and the other indicators carry the period guard, the data store holds the configuration, and the server accepts every generated expression.
-6. Changes the outlier threshold, and checks that the predictor is renamed.
-7. Rewrites the configuration as version 1.0 left it, checks that the card offers **Update expressions**, runs the update and checks the expressions again.
+5. Checks on the server: the 5 indicators, the 4 predictors and the 4 data elements exist, the predictors and the consistency indicator use the monthly windows, the indicators count or sum the stored flags (no `subExpression`, no period guard), the data store holds the configuration, and the server accepts every generated expression.
+6. Changes the outlier threshold, and checks that the threshold predictor is renamed.
+7. Makes the configuration look as version 1.1 left it (no flag objects, expression version 2), checks that the card offers **Update configuration**, runs the update and checks the objects and expressions again.
 8. Removes the configuration with its metadata, and checks that the metadata and the data store entry are gone. After steps 6 and 7 this also checks that the safety checks accept the tool's own edits.
 9. Repeats steps 4, 5 and 8 for the quarterly data element.
-10. Deletes what it created, undoes the app's initialisation if the run did it, and uninstalls the app.
+
+The suite does not run predictors or analytics; the values are checked separately (see `docs/hybrid-templates.md`, "Validation trail"). 10. Deletes what it created, undoes the app's initialisation if the run did it, and uninstalls the app.
 
 The suite records what it creates in the data store, at `e2e-state/tool-dq-helper`, before it creates it. The next run deletes anything an interrupted run left behind.
 

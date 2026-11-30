@@ -11,7 +11,8 @@ This documentation does not explain how to interpret the metrics. The method is 
 - The tool supports DHIS2 v41 and later.
 - You need a user who can create and delete data elements, predictors, indicators and their groups, and who can write to the data store. In practice this is a superuser.
 - The data set must have the period type **Monthly** or **Quarterly**.
-- The instance must have an indicator type with factor 1, for example "Number". Most databases already have one.
+- The instance must have an indicator type with factor 100 (percentage) and one with factor 1, for example "Number". Most databases already have both.
+- You must be able to schedule predictor jobs before analytics, and to run predictors for past periods (see [Schedule the predictor jobs](#tool-dq-helper-schedule)).
 
 > **Warning**
 >
@@ -34,46 +35,57 @@ The tool creates a user group, the metadata groups it uses to track what it crea
 
 ## What the tool creates { #tool-dq-helper-metadata }
 
-For each data element that you configure, the tool creates seven metadata objects:
+For each data element that you configure, the tool creates predictors, data elements and indicators:
 
-| Metric       | What it measures                                                                                                                  | Metadata                                  |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Outliers     | Values above an outlier threshold. The threshold is calculated each period for each organisation unit, from the previous periods. | 1 predictor, 1 data element, 3 indicators |
-| Consistency  | Facilities that reported in all of the last periods, out of the facilities that reported in any of them.                          | 1 indicator                               |
-| Completeness | Values reported, out of the reports expected for the data set.                                                                    | 1 indicator                               |
+| Metric       | What it measures                                                                                                                  | Metadata                                    |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Outliers     | Values above an outlier threshold. The threshold is calculated each period for each organisation unit, from the previous periods. | 2 predictors, 2 data elements, 3 indicators |
+| Consistency  | Facilities that reported in all of the last periods, out of the facilities that reported in any of them.                          | 2 predictors, 2 data elements, 1 indicator  |
+| Completeness | Values reported, out of the reports expected for the data set.                                                                    | 1 indicator                                 |
+
+When you monitor the total of a disaggregated data element (**Total (all disaggregations combined)**), the tool also creates a predictor and a data element that record whether each facility reported the total. In total, a configuration has 4 predictors, 4 data elements and 5 indicators, or 5 predictors, 5 data elements and 5 indicators for a total.
+
+### Stored flags { #tool-dq-helper-flags }
+
+The predictors store values for each facility and period. The indicators add them up.
+
+| Predictor and data element            | Value stored for a facility and period                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| Outlier threshold                     | The threshold, calculated from the previous periods                                |
+| Value if outlier                      | The reported value, if it is above the threshold                                   |
+| Reported in all of the last 12 months | 1, if the facility reported in each of the previous 12 months (4 quarters)         |
+| Reported in any of the last 12 months | 1, if the facility reported in at least one of the previous 12 months (4 quarters) |
+| Reported (total), for a total only    | 1, if the facility reported a value for any disaggregation                         |
+
+These flag data elements store a value only when it is true. They never store a zero (`zeroIsSignificant` is false), and no metric depends on zeros reaching analytics. The data elements are not in any data set. Predictors can write to them without a data set.
 
 The number of periods depends on the period type of the data set:
 
-| Period type | Outlier threshold calculated from | Consistency window | History that consistency needs |
-| ----------- | --------------------------------- | ------------------ | ------------------------------ |
-| Monthly     | Previous 12 months                | Last 12 months     | Reports 12 to 24 months back   |
-| Quarterly   | Previous 8 quarters               | Last 4 quarters    | Reports 4 to 8 quarters back   |
+| Period type | Outlier threshold calculated from | Consistency window |
+| ----------- | --------------------------------- | ------------------ |
+| Monthly     | Previous 12 months                | Last 12 months     |
+| Quarterly   | Previous 8 quarters               | Last 4 quarters    |
 
 Quarterly thresholds use 8 quarters because the median of 4 values is not stable.
 
-A facility gets a threshold only when at least half of the window has a value: 6 of the previous 12 months, or 4 of the previous 8 quarters. With fewer values, the threshold rests on a handful of reports and flags many normal values. Until then, the facility shows no outlier value.
+A facility gets a threshold only when at least half of the window has a value: 6 of the previous 12 months, or 4 of the previous 8 quarters. With fewer values, the threshold rests on a handful of reports and flags many normal values. Until then, no value of the facility can be an outlier.
 
 The tool does not support weekly data sets. Weekly data is mostly disease surveillance, where a sudden increase can be an outbreak, not a data quality problem. Weekly case counts are also often low, and the outlier methods then flag many normal values.
 
 The three outlier indicators are:
 
-- **Values that are outliers (%)**: the share of values that are above the threshold.
+- **Values that are outliers (%)**: the share of reported values that are above the threshold.
 - **Excluding outliers (%)**: the sum of the values that are not outliers, as a share of the sum of all values.
 - **Outlier values**: the reported value itself when it is above the threshold. In a pivot table by facility and period, it lists only the outliers.
 
 ### Periods in charts and pivot tables { #tool-dq-helper-periods }
 
-DHIS2 calculates the outlier and consistency indicators for each facility in the period of the chart, not in the period of the data. In a longer period, for example a year for a monthly data set, the calculation would use yearly totals and give wrong values. These indicators therefore show no value in periods longer than the period type of the data set.
+All five indicators are correct in the period type of the data set and in longer periods: quarters, six-month periods and years. In a longer period, they add up the facility-periods:
 
-| Indicator                          | In the period type of the data set | In longer periods, for example a year                         |
-| ---------------------------------- | ---------------------------------- | ------------------------------------------------------------- |
-| Completeness                       | Value                              | Value: all reports in the period, out of all expected reports |
-| Completeness, "any disaggregation" | Value                              | No value                                                      |
-| Outlier and consistency indicators | Value                              | No value                                                      |
+- **Completeness**, **Values that are outliers (%)** and **consistency**: the share of facility-periods in the period. For example, the consistency of a year is the share of facility-months, among the facilities that reported in any of the previous 12 months, where the facility had reported in all of the previous 12 months.
+- **Outlier values**: the sum of the outlier values in the period.
 
-For an annual review of outliers, use a pivot table with the months as columns.
-
-Only the outlier threshold is a stored value, written by a predictor. All the other metrics are indicators, which DHIS2 calculates when you open a chart or a pivot table. They do not need a scheduled job, and they do not go out of date when data is edited later.
+The indicators show 0 % when a facility reported but nothing is stored in the numerator, for example a month without outliers.
 
 The tool adds every object to its own metadata groups, so that it can find them again when you edit or remove a configuration.
 
@@ -110,7 +122,7 @@ The tool adds every object to its own metadata groups, so that it can find them 
 
 ## Review the preview and import { #tool-dq-helper-import }
 
-The preview lists every data element, predictor and indicator that the tool will create, with names and expressions, grouped by metric.
+The preview lists every data element, predictor and indicator that the tool will create, with names and expressions, grouped by metric. The **Predictor jobs needed** box at the top explains which predictor jobs the configuration needs (see [Schedule the predictor jobs](#tool-dq-helper-schedule)).
 
 ![The preview of the metadata](resources/images/tool-dq-helper/preview.png)
 
@@ -131,15 +143,39 @@ The tool shows the status of each import step.
 
 3. Click **Close**. The form keeps its values, so you can configure the next data element by changing only what differs.
 
-## Schedule the threshold predictor { #tool-dq-helper-schedule }
+## Schedule the predictor jobs { #tool-dq-helper-schedule }
 
-The consistency and completeness indicators work after the next analytics table update. The outlier indicators also need the threshold predictor to run.
+The metrics come from the values that the predictors store. The outlier flag reads the threshold of the same period, so the thresholds must be written first. Schedule two predictor jobs and the analytics table update in this order:
+
+| Order | Job                    | Predictor group                               | Relative start                                    |
+| ----- | ---------------------- | --------------------------------------------- | ------------------------------------------------- |
+| 1     | Thresholds             | **DQ - Data quality predictors (thresholds)** | -365 days                                         |
+| 2     | Flags                  | **DQ - Data quality predictors (flags)**      | -92 days (3 months); -183 days for quarterly data |
+| 3     | Analytics table update |                                               |                                                   |
 
 1. Open the **Scheduler** app.
-2. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (thresholds)**. Schedule it to run every night. The job runs the predictors of every period type.
-3. Schedule the analytics table update to run after the predictor job.
+2. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (thresholds)**. Set the relative start to -365 days and the relative end to 0.
+3. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (flags)**. Set the relative start to -92 days, or -183 days if you have quarterly data sets.
+4. Run the jobs every night in this order: thresholds, then flags, then the analytics table update. Put them in one job queue, or schedule each job after the previous one has finished.
 
-The outlier metrics show values after the first predictor run followed by an analytics table update.
+The flags job must cover the last complete period: three months for monthly data, the last complete quarter for quarterly data. If data arrive later in your country, make the relative start of the flags job longer.
+
+The jobs run the predictors of every period type. The metrics show values after the first run of both jobs, followed by an analytics table update.
+
+### Fill in past periods { #tool-dq-helper-backfill }
+
+The predictors store values only for the periods that they have run for. A new configuration, or a configuration updated from version 1.1, has no flags for past periods. Past quarters and years are blank or incomplete until you run the predictors for those periods.
+
+> **Warning**
+>
+> Running predictors for many years at once can overload a national server. A one-off run of thresholds for six years took a national server with about 13,000 facilities down. Run one year at a time, outside working hours.
+
+1. Run the predictor group **DQ - Data quality predictors (thresholds)** for one year, for example from 1 January to 31 December 2024.
+2. Run the predictor group **DQ - Data quality predictors (flags)** for the same year.
+3. Repeat steps 1 and 2 for each year that you need annual figures for.
+4. Run the analytics table update.
+
+You can run a predictor group in the **Data Administration** app, or with the API: `POST /api/predictorGroups/{id}/run?startDate=2024-01-01&endDate=2024-12-31`. Find the group IDs in the **Maintenance** app.
 
 ## Review the configurations { #tool-dq-helper-review }
 
@@ -164,13 +200,13 @@ You can change _k_, but not the method. To change the method, the data element o
 
 3. Click **Save**.
 
-The tool updates the predictor expression and the names and descriptions of the outlier objects. Thresholds that are already stored keep the old value until the predictor job runs again.
+The tool updates the predictor expression and the names and descriptions of the outlier objects. Thresholds and outlier flags that are already stored keep the old value until the predictor jobs run again for their period. To apply the new threshold to past periods, run the predictor groups again for those periods (see [Fill in past periods](#tool-dq-helper-backfill)).
 
 ## Remove a configuration { #tool-dq-helper-remove }
 
 > **Warning**
 >
-> If you tick **Also delete the generated DHIS2 metadata**, the tool deletes the indicators, the predictor and the data element. Charts and dashboards that use the indicators stop working.
+> If you tick **Also delete the generated DHIS2 metadata**, the tool deletes the indicators, the predictors and the data elements. Charts and dashboards that use the indicators stop working.
 
 1. On the **Configuration** tab, click **Remove** on the card.
 2. Optional: tick **Also delete the generated DHIS2 metadata**. If you leave it unticked, the tool removes only its own record, and the metadata stays in DHIS2.
@@ -187,22 +223,39 @@ The tool deletes the metadata of a metric only if every object of that metric pa
 
 If an object fails a check, the tool keeps all the metadata of that metric and says why. If DHIS2 refuses a delete, for example because a dashboard item uses an indicator, the tool reports which object type failed.
 
+DHIS2 does not delete a data element that has stored values, or a change log of stored values. After the predictors have run, the tool deletes the indicators and the predictors, and reports that the data elements could not be deleted. The data elements stay in DHIS2 without a configuration. Their names block a new configuration of the same data element until you delete them, or their values, in DHIS2.
+
+For "any disaggregation", the completeness indicator uses the **Reported (total)** data element of the outlier metric. If the completeness indicator is not deleted, the tool also keeps that data element and its predictor, so the indicator keeps working.
+
 ## Update configurations from an earlier version { #tool-dq-helper-update }
 
-Configurations created with versions 1.0.0 and 1.0.1 have older indicator expressions. They give wrong values in quarterly and yearly charts, and their completeness is wrong for data sets with an attribute combination. The **Configuration** tab marks them **Expressions outdated**.
+Configurations created with versions 1.0 and 1.1 calculate the metrics when a chart is opened. Their indicators show no value, or wrong values, in quarters and years. The **Configuration** tab marks them **Outdated configuration**.
+
+The update adds the predictors and data elements of the [stored flags](#tool-dq-helper-flags), and rewrites the numerators and denominators of the indicators to use them. The indicators keep their names and IDs, so charts and dashboards keep working. The outlier threshold predictor and data element are kept, with their stored thresholds.
 
 > **Note**
 >
-> The update changes values in periods longer than the period type of the data set: completeness becomes correct, and the other indicators show no value. Tell the users of charts and dashboards that use these indicators in quarterly or yearly layouts.
+> Some values in the period type of the data set change. See [Differences from version 1.1](#tool-dq-helper-differences). Tell the users of charts and dashboards that use these indicators.
 
-1. On the **Configuration** tab, click **Update expressions** on the card.
+1. On the **Configuration** tab, click **Update configuration** on the card.
 2. Click **Update** in the confirmation dialog.
+3. Run the predictor groups for past periods (see [Fill in past periods](#tool-dq-helper-backfill)). Until you do, past quarters and years are blank or incomplete.
 
-The tool rewrites the numerators and denominators of the indicators. The indicators keep their names and IDs, so charts and dashboards keep working. Values in the period type of the data set do not change.
+If you have not scheduled the flags job yet, schedule it (see [Schedule the predictor jobs](#tool-dq-helper-schedule)).
+
+### Differences from version 1.1 { #tool-dq-helper-differences }
+
+In the period type of the data set, the values are not the same as in version 1.1:
+
+- **Consistency** has no history check. Version 1.1 left out facilities in their first year (no value). Now they count as not consistent, so consistency is lower where facilities are new. Configurations from before version 1.0 worked the same way.
+- **Values that are outliers (%)** counts all reported values in the denominator, including the values of a facility's first months, which have no threshold yet. Version 1.1 counted only values with a threshold. No value can be an outlier without a threshold, so the share is slightly lower for new facilities.
+- **Excluding outliers (%)** includes values without a threshold in the numerator and the denominator.
+- The indicators show **0 % instead of no value** when values were reported but nothing is stored in the numerator.
+- Data sets with an attribute combination: thresholds and outliers are calculated for each attribute option. Version 1.1 added the values and the thresholds of the options together.
 
 ## Convert a configuration from before version 1.0 { #tool-dq-helper-convert-legacy }
 
-Configurations created with versions of the tool before 1.0, or with the earlier guidance, use up to eight predictors and eight intermediate data elements for each data element. The tool does not convert them: the intermediate objects have stored data values, and charts, dashboards and other indicators can depend on them. Convert by hand, and test on a copy of the database first.
+Configurations created with versions of the tool before 1.0, or with the earlier guidance, use up to eight predictors and eight data elements for each data element. They also store flags for each facility and period, like the current version. The tool does not convert them: the objects have stored data values, and charts, dashboards and other indicators can depend on them. Convert by hand, and test on a copy of the database first.
 
 > **Warning**
 >
@@ -211,21 +264,37 @@ Configurations created with versions of the tool before 1.0, or with the earlier
 Hints for the conversion:
 
 - **Find the objects.** On the **Configuration** tab, click **Show details** on the card to see the UID of every object. If the configuration has no card, the earlier version did not record it in the data store. Find its objects by name: they start with `DQ - ` and the data element name.
-- **Check where they are used.** Look for charts, pivot tables and dashboards that use the indicators, in particular in quarterly and yearly layouts. The old metrics sum correctly over quarters and years; the current ones show no value there (see [Periods in charts and pivot tables](#tool-dq-helper-periods)). Tell the owners of those charts.
+- **Check where they are used.** Look for charts, pivot tables and dashboards that use the indicators and the data elements.
 - **Choose how to convert:**
-    - **Remove and configure again.** On the card, click **Remove** and tick **Also delete the generated DHIS2 metadata**, then configure the data element again. The new indicators have new UIDs, so charts and dashboards must be updated. The import is blocked while objects with the same names exist.
-    - **Keep the indicator UIDs.** Rewrite the expressions of the existing completeness, consistency and outlier indicators with the current expressions (see the data quality chapters of the implementation guide), add the outlier values indicator, change the threshold predictor to the current generator with organisation units providing data set to include descendants, and then delete the intermediate predictors and data elements. Delete the data values of an intermediate data element before the data element itself. The tool does not track a configuration converted this way.
-- **Schedule the jobs again.** The current design needs only the threshold predictor job, followed by analytics.
+    - **Adopt the old objects.** This keeps their stored history. Four of the old predictors correspond to the current ones:
+
+        | Old predictor                                      | Current predictor |
+        | -------------------------------------------------- | ----------------- |
+        | Outliers (`DQ - <name> outliers`)                  | Value if outlier  |
+        | Reported in all the last 12 months                 | Reported in all   |
+        | Reported in any of the last 12 months              | Reported in any   |
+        | Data reported for any disaggregation (totals only) | Reported (total)  |
+        1. Change the generator of the old outliers predictor to `if(isNotNull(#{<threshold>}) && #{<source>} > #{<threshold>}, #{<source>}, 0)`. Without `isNotNull`, a missing threshold counts as 0, and every value of a facility's first months is stored as an outlier.
+        2. In these four predictors, set the organisation units providing data to include descendants (`DESCENDANTS`). On DHIS2 v43, predictors that use only the selected level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966)).
+        3. Rewrite the expressions of the old indicators with the current expressions (see the data quality chapters of the implementation guide), using these data elements.
+        4. Put the threshold predictor in the thresholds job, and the four predictors in the flags job (see [Schedule the predictor jobs](#tool-dq-helper-schedule)).
+        5. Delete the other old objects (non-outlier count, non-outlier values, outlier count) when nothing depends on them. Delete the data values of a data element before the data element itself.
+
+        Outliers stored before the change still follow the old threshold method until you run the predictors again for those periods. The tool does not track a configuration converted this way.
+
+    - **Remove and configure again.** On the card, click **Remove** and tick **Also delete the generated DHIS2 metadata**, then configure the data element again. The new indicators have new UIDs, so charts and dashboards must be updated. The stored history is lost; fill in past periods again (see [Fill in past periods](#tool-dq-helper-backfill)). The import is blocked while objects with the same names exist.
 
 ## Known limitations { #tool-dq-helper-limitations }
 
 - Only monthly and quarterly data sets are supported. Other period types, for example weekly or yearly, are disabled in the form.
-- Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The tool calculates the outlier threshold for each attribute option, and the outlier indicators add the values and the thresholds of the options together. If an option stops reporting or reports irregularly, its threshold still counts for up to 12 months (8 quarters), and outliers in the total can be missed. To see them, view the outlier indicators by attribute option, with the category as a dimension or a filter. The preview shows a warning for such data sets.
+- **Stored values can go out of date.** Late or edited data change the thresholds of the next 12 months (8 quarters), and the consistency flags of the next 12 months (4 quarters). The flags job recalculates only its own window. Outlier and consistency flags of older periods can disagree with the current data and thresholds. If those figures matter, run the predictor groups again for the older periods. When a run gives no value any more, DHIS2 marks the stored value as deleted, and analytics ignores it.
+- **Zeros in the source data element.** The flag data elements never store zeros, and the metrics do not depend on them. A reported 0 in the source data element counts as reported only if the source data element stores zeros (`zeroIsSignificant` is true). If it does not, a reported 0 counts as not reported in every metric. If it does, the predictor flags (consistency, and **Reported (total)**) count the 0. The value counts (completeness, and **Values that are outliers (%)** without **Reported (total)**) count it only if the system setting **Include zero data values in analytics tables** is also on. The behaviour of the predictors with zeros has not been tested with this version.
+- Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The predictors calculate thresholds and flags for each attribute option. Expected reports exist only where the category options are assigned to the organisation unit, so completeness can be above 100 % where data are entered for an option that is not assigned. Values by attribute option have not been tested with this version. The preview shows a warning for such data sets.
 - Completeness counts every value of the data element, but uses the expected reports of the chosen data set only. If the data element is also collected through another data set, completeness can be higher than 100 %.
-- Instances that use the Doris analytics database need DHIS2 2.42.7.1, 2.43.3 or later ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)). On 2.42.7.1 with Doris, all indicators gave the same values as with PostgreSQL. On 2.43.2.1 with Doris, the indicators fail.
+- The indicators no longer use `subExpression()`, so the Doris analytics database problem of version 1.1 ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)) should not apply. This version has not been tested with Doris.
 - With the modified Z-score, a facility that reported the same value in every period of the window has a threshold equal to that value, so any increase is an outlier. Use standard deviations for such data.
-- A facility needs reports from before the consistency window (see the table in [What the tool creates](#tool-dq-helper-metadata)) before it has a consistency value. New facilities show no value at first.
-- On DHIS2 v43, the threshold data element can be impossible to delete after the predictor has run, because of the data value change log. The tool deletes the other objects and reports the failure.
+- Storage: each configuration stores about 4 to 5 values for each facility and period with data. The "reported in any" flag continues for 12 months (4 quarters) after a facility's last report.
+- DHIS2 does not delete data elements with stored values. See [Remove a configuration](#tool-dq-helper-remove).
 - Configurations cannot be moved between instances. The data store holds UIDs, which differ between instances.
 - The tool sets no `code` on the metadata it creates, so it does not check codes for conflicts.
 - Configurations created with versions of the tool before 1.0 use a chain of up to eight predictors. They still work, and you can view, edit and remove them. On DHIS2 v43 their consistency and outlier counts stop updating, because predictors that use only the selected organisation unit level generate nothing ([DHIS2-21966](https://dhis2.atlassian.net/browse/DHIS2-21966), still present in 2.43.2.1). See [Convert a configuration from before version 1.0](#tool-dq-helper-convert-legacy).

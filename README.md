@@ -7,13 +7,15 @@
 > [!WARNING]
 > This tool is for system administrators. It creates and deletes metadata (indicators, predictors and data elements). Try it on a development instance before you use it on a production instance.
 
-For a chosen data element, the Data Quality Configuration Tool creates the indicators, the predictor and the data element that monitor outliers, consistency of reporting and completeness. It records what it created, so you can review, edit and remove each configuration later.
+For a chosen data element, the Data Quality Configuration Tool creates the predictors, data elements and indicators that monitor outliers, consistency of reporting and completeness. The predictors store an outlier threshold and flags for each facility and period; the indicators add them up, so the metrics are correct in months, quarters and years. The tool records what it created, so you can review, edit and remove each configuration later.
 
 The user documentation is in [docs/user/](docs/user/tool-dq-helper.md). It covers installation, use and known limitations. The design of the generated metadata is explained in [docs/hybrid-templates.md](docs/hybrid-templates.md).
 
 ## Supported DHIS2 versions
 
 DHIS2 2.41 and later (`minDHIS2Version` in `d2.config.js`). The end-to-end suite in `e2e/` runs on the last three DHIS2 majors.
+
+Version 1.2.0 was tested on DHIS2 2.43.2.1 (end-to-end suite, and a value check against an independent calculation). It has not been tested on 2.41 and 2.42 yet.
 
 ## Prerequisites
 
