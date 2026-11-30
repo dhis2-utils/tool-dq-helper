@@ -30,7 +30,6 @@ jobs:
             - name: Lint
               run: pnpm run lint
 
-            # Remove this step in JavaScript-only repos.
             - name: Typecheck
               run: pnpm exec tsc --noEmit
 

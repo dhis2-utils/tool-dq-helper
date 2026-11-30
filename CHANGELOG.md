@@ -2,7 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
-## 1.2.0 — 2026-11-30
+## [1.2.0] - 2026-11-30
+
+### Upgrading
+
+- On the Configuration tab, click **Update configuration** on each card.
+- Schedule the flags job after the thresholds job, before analytics.
+- Past periods have no flags until you run the threshold group and then the
+  flags group for them, one year at a time, outside working hours.
+- **DHIS2 2.43.** In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors (a predictor
+  group, a scheduler job, or a list of predictors) stops after the first
+  predictor that writes values: the later ones fail with `could not
+initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
+  while the job ends as completed. 2.41 and 2.42 are not affected. On 2.43,
+  schedule one predictor per job in a queue; the user docs explain this and
+  how to check a job. [Jira issue to be added]
+
+### Added
+
+- New predictor group **DQ - Data quality predictors (flags)**. The tool
+  creates it when it opens on an existing install.
+- **Removal with metadata** now renames the data elements that DHIS2 does not
+  delete (stored values or their change log, E4030) to
+  `DQ - (removed) <name> [<UID>]` and removes them from the tool's group, so
+  the same data element can be configured again. The message lists the new
+  names. The user docs explain how to delete them later.
 
 ### Changed
 
@@ -19,7 +43,6 @@ All notable changes to this project will be documented in this file.
 - Two predictor jobs before analytics: the thresholds group (relative start
   -365 days), then the new flags group **DQ - Data quality predictors
   (flags)** (relative start -92 days, -183 days for quarterly data sets).
-  The tool creates the flags group when it opens on an existing install.
 - Values in the period type of the data set differ from 1.1.0: consistency
   has no history check (new facilities count as not consistent), outliers
   (%) and excluding outliers (%) include values without a threshold, and the
@@ -40,38 +63,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **Removal with metadata** renames the data elements that DHIS2 does not
-  delete (stored values or their change log, E4030) to
-  `DQ - (removed) <name> [<UID>]` and removes them from the tool's group, so
-  the same data element can be configured again. The message lists the new
-  names. The user docs explain how to delete them later.
 - The preview no longer crashes on an instance without a percentage (factor 100) indicator type; it says which indicator type is missing.
-
-### Known issues
-
-- In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors (a predictor
-  group, a scheduler job, or a list of predictors) stops after the first
-  predictor that writes values: the later ones fail with `could not
-initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
-  while the job ends as completed. 2.41 and 2.42 are not affected. On 2.43,
-  schedule one predictor per job in a queue; the user docs explain this and
-  how to check a job. [Jira issue to be added]
-
-### Notes for upgrading from 1.0.x and 1.1.0
-
-- On the Configuration tab, click **Update configuration** on each card.
-- Schedule the flags job after the thresholds job, before analytics.
-- Past periods have no flags until you run the threshold group and then the
-  flags group for them, one year at a time, outside working hours.
-- On DHIS2 2.43, schedule one predictor per job (see Known issues).
-
-### Tested
-
-- DHIS2 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL: values against an
-  independent calculation (also by attribute option, with zeros in the
-  source, in financial years and six-monthly periods, and with the period as
-  a filter), and the end-to-end suite (30 of 30 on each).
-- Doris on 2.42.7.1 and 2.43.2.1: values as with PostgreSQL.
 
 ### Security
 
@@ -83,7 +75,16 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   `@dhis2/cli-app-scripts` and need major updates there, except one moderate i18next advisory
   through `@dhis2/d2-i18n`, which pins i18next 10 in its newest release.
 
-## 1.1.0 — 2026-11-29
+## [1.1.0] - 2026-11-29
+
+### Upgrading
+
+- Existing configurations keep working, and the tool can still edit and
+  remove them. The Configuration tab marks them **Expressions outdated**;
+  click **Update expressions** to get the new expressions.
+- After the update, quarterly and yearly charts of these indicators
+  change: completeness shows the correct value, the other indicators show
+  no value. Tell the users of such charts and dashboards.
 
 ### Added
 
@@ -126,16 +127,18 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
 - Linting and formatting use Ultracite (Oxlint and Oxfmt) over the DHIS2
   house style, following reference-tool-conventions.
 
-### Notes for upgrading from 1.0.x
+## [1.0.1] - 2026-09-15
 
-- Existing configurations keep working, and the tool can still edit and
-  remove them. The Configuration tab marks them **Expressions outdated**;
-  click **Update expressions** to get the new expressions.
-- After the update, quarterly and yearly charts of these indicators
-  change: completeness shows the correct value, the other indicators show
-  no value. Tell the users of such charts and dashboards.
+### Upgrading
 
-## 1.0.1 — 2026-09-15
+- Existing configurations are unaffected: the new indicator is only added
+  to configurations created from 1.0.1 onwards. To add it to a
+  configuration created with 1.0.0, remove and re-create that
+  configuration, or add the indicator by hand (its expressions are in
+  `docs/hybrid-templates.md`).
+- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
+  live pivot table on a real database, where the new indicator reproduced
+  the previous values exactly (41 of 41 displayed cells, unchanged totals).
 
 ### Added
 
@@ -151,18 +154,13 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   are reported as-is rather than multiplied by 100. Preview reports a clear
   error if the instance has none.
 
-### Notes for upgrading from 1.0.0
+## [1.0.0] - 2026-08-17
 
-- Existing configurations are unaffected: the new indicator is only added
-  to configurations created from 1.0.1 onwards. To add it to a
-  configuration created with 1.0.0, remove and re-create that
-  configuration, or add the indicator by hand (its expressions are in
-  `docs/hybrid-templates.md`).
-- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
-  live pivot table on a real database, where the new indicator reproduced
-  the previous values exactly (41 of 41 displayed cells, unchanged totals).
+### Added
 
-## 1.0.0 — 2026-08-17
+- i18n support (all UI strings translatable via the standard platform workflow).
+- End-to-end test suite at `tests/e2e/lifecycle.sh` (parameterized by instance URL; frame-aware for 2.42+).
+- Unit tests for the domain logic (`pnpm test`, Jest): template substitution and truncation quirks, conflict detection (incl. comma names), import step sequencing and group splitting, all deletion safety gates (incl. the app-edit timezone case), and threshold editing.
 
 ### Changed
 
@@ -206,9 +204,3 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
 - The pre-import conflict check now also works for metadata names containing commas.
 - Names containing `<`, `&` etc. are no longer HTML-escaped in dialogs and notifications.
 - Deleting metadata after an in-app threshold edit now works in every timezone: the edit timestamp is taken from the DHIS2 server rather than the browser clock (DHIS2 returns zone-less dates, so client timestamps skewed the safety check by the timezone offset).
-
-### Added
-
-- i18n support (all UI strings translatable via the standard platform workflow).
-- End-to-end test suite at `tests/e2e/lifecycle.sh` (parameterized by instance URL; frame-aware for 2.42+).
-- Unit tests for the domain logic (`pnpm test`, Jest): template substitution and truncation quirks, conflict detection (incl. comma names), import step sequencing and group splitting, all deletion safety gates (incl. the app-edit timezone case), and threshold editing.

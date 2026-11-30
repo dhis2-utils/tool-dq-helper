@@ -1,7 +1,7 @@
-# End-to-end suite
-
 > [!WARNING]
 > The suite creates and deletes metadata, installs and uninstalls the app, and writes to the data store. Run it only against a throwaway DHIS2 instance that you can reset or recreate.
+
+# End-to-end suite
 
 The suite follows the end-to-end contract in [reference-tool-conventions TESTING.md](https://github.com/dhis2-utils/reference-tool-conventions/blob/main/TESTING.md) (contract version 1).
 
