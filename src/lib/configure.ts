@@ -80,6 +80,13 @@ const percentIndicatorTypeId = async (
         }
     )
     const indicatorTypes = data.indicatorTypes
+    if (indicatorTypes.length === 0) {
+        throw new Error(
+            i18n.t(
+                'No indicator type with factor 100 found. The percentage indicators need one (for example "Per cent"). Create it in the Maintenance app and try again.'
+            )
+        )
+    }
     if (indicatorTypes.length > 1) {
         onWarning(
             'Duplicate percentage indicator types found. Using the first match.'
@@ -109,9 +116,9 @@ const numberIndicatorTypeId = async (
     const indicatorTypes = data.indicatorTypes
     if (indicatorTypes.length === 0) {
         throw new Error(
-            'No indicator type with factor 1 found. The outlier values ' +
-                'indicator needs one (e.g. "Number"); create it in the ' +
-                'Maintenance app and try again.'
+            i18n.t(
+                'No indicator type with factor 1 found. The outlier values indicator needs one (for example "Number"). Create it in the Maintenance app and try again.'
+            )
         )
     }
     if (indicatorTypes.length > 1) {
