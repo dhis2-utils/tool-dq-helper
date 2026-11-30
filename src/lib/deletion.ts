@@ -142,7 +142,8 @@ const fetchOwnedIds = async (
         config.predictorGroupThreshold,
         config.predictorGroupAnalysis,
         config.predictorGroupConsistency,
-    ].filter(Boolean)
+        config.predictorGroupFlags,
+    ].filter(Boolean) as string[]
     const uniquePredictorGroupIds = [...new Set(predictorGroupIds)]
     const pdGroups = await Promise.all(
         uniquePredictorGroupIds.map((groupId) =>
@@ -358,6 +359,24 @@ const configIds = (config: PlaceholderConfig, keys: string[]): string[] =>
         .map((key) => config[key])
         .filter((value): value is string => Boolean(value))
 
+/**
+ * The outlier check's "reported" flag (data element and predictor), when
+ * the completeness indicator reads it ("Total, any disaggregation").
+ */
+const sharedFlagIds = (
+    request: DeleteRequest,
+    entries: FoundEntries
+): string[] => {
+    const completeness = entries.completenessEntry
+        ? Object.values(entries.completenessEntry)[0]
+        : undefined
+    const outlier = entries.outlierEntry?.[request.deId]
+    if (!completeness?.['§DE_REPORTED_V3§'] || !outlier) {
+        return []
+    }
+    return configIds(outlier, ['§DE_REPORTED_V3§', '§PD_REPORTED_V3§'])
+}
+
 export interface DeleteOutcome {
     message: string
     hasWarnings: boolean
@@ -469,19 +488,23 @@ const removeGroupMemberships = async (
 
     if (outlierEntry) {
         const config = outlierEntry[deId]
-        const pdIds = configIds(config, [
-            '§PD_NOUTLIER_COUNT§',
-            '§PD_NOUTLIER_VAL§',
-            '§PD_OUTLIER_COUNT§',
-            '§PD_OUTLIER_VAL§',
-            '§PD_THRESHOLD§',
-            '§PD_THRESHOLD_V2§',
-        ])
         const thresholdPdIds = configIds(config, [
             '§PD_THRESHOLD§',
             '§PD_THRESHOLD_V2§',
         ])
-        const analysisPdIds = pdIds.filter((id) => !thresholdPdIds.includes(id))
+        // Before 1.0: the comparison predictors, in the analysis group
+        const analysisPdIds = configIds(config, [
+            '§PD_NOUTLIER_COUNT§',
+            '§PD_NOUTLIER_VAL§',
+            '§PD_OUTLIER_COUNT§',
+            '§PD_OUTLIER_VAL§',
+        ])
+        // From 1.2: the flag predictors, in the flags group
+        const flagPdIds = configIds(config, [
+            '§PD_OUTLIERS_V3§',
+            '§PD_REPORTED_V3§',
+        ])
+        const pdIds = [...analysisPdIds, ...thresholdPdIds, ...flagPdIds]
 
         await removeIfAny(
             'dataElementGroups',
@@ -493,6 +516,8 @@ const removeGroupMemberships = async (
                 '§DE_OUTLIER_VAL§',
                 '§DE_THRESHOLD§',
                 '§DE_THRESHOLD_V2§',
+                '§DE_OUTLIERS_V3§',
+                '§DE_REPORTED_V3§',
             ])
         )
         await removeIfAny(
@@ -517,16 +542,35 @@ const removeGroupMemberships = async (
             baseConfig.predictorGroupAnalysis,
             analysisPdIds
         )
+        await removeIfAny(
+            'predictorGroups',
+            baseConfig.predictorGroupFlags || '',
+            flagPdIds
+        )
     }
 
     if (consistencyEntry) {
         const config = consistencyEntry[deId]
-        const pdIds = configIds(config, ['§PD_CONS_ALL§', '§PD_CONS_ANY§'])
+        // Before 1.0: in the consistency group. From 1.2: in the flags group.
+        const legacyPdIds = configIds(config, [
+            '§PD_CONS_ALL§',
+            '§PD_CONS_ANY§',
+        ])
+        const flagPdIds = configIds(config, [
+            '§PD_CONS_ALL_V3§',
+            '§PD_CONS_ANY_V3§',
+        ])
+        const pdIds = [...legacyPdIds, ...flagPdIds]
 
         await removeIfAny(
             'dataElementGroups',
             baseConfig.dataElementGroup,
-            configIds(config, ['§DE_CONS_ALL§', '§DE_CONS_ANY§'])
+            configIds(config, [
+                '§DE_CONS_ALL§',
+                '§DE_CONS_ANY§',
+                '§DE_CONS_ALL_V3§',
+                '§DE_CONS_ANY_V3§',
+            ])
         )
         await removeIfAny(
             'indicatorGroups',
@@ -537,7 +581,12 @@ const removeGroupMemberships = async (
         await removeIfAny(
             'predictorGroups',
             baseConfig.predictorGroupConsistency,
-            pdIds
+            legacyPdIds
+        )
+        await removeIfAny(
+            'predictorGroups',
+            baseConfig.predictorGroupFlags || '',
+            flagPdIds
         )
     }
 
@@ -558,7 +607,10 @@ const removeGroupMemberships = async (
  */
 const deleteCheckedMetadata = async (
     api: D2Api,
-    perCheckResults: CheckResults
+    perCheckResults: CheckResults,
+    // Outlier-check objects that the completeness indicator reads (the
+    // "reported" flag of "any disaggregation")
+    sharedIds: string[]
 ): Promise<void> => {
     // Real delete per check where all gates passed. Delete in dependency
     // order: indicators first (leaf objects), then predictors (reference
@@ -569,18 +621,32 @@ const deleteCheckedMetadata = async (
         'predictor',
         'dataElement',
     ]
-    for (const checkType of CHECK_TYPES) {
+    // Completeness first: its indicator can read the outlier check's
+    // "reported" flag. If that indicator stays (gates failed or delete
+    // failed), the flag stays too, so the indicator keeps working.
+    const checkOrder: CheckType[] = ['completeness', 'consistency', 'outliers']
+    for (const checkType of checkOrder) {
         const result = perCheckResults[checkType]
         if (!result || !result.ok) {
             continue
         }
+        const completeness = perCheckResults.completeness
+        const keepShared =
+            checkType === 'outliers' &&
+            completeness !== undefined &&
+            !completeness.deleted
+        const candidates = keepShared
+            ? result.candidates.filter(
+                  (candidate) => !sharedIds.includes(candidate.id)
+              )
+            : result.candidates
         let deleteFailed = false
         let deleteFailReason = ''
         for (const kind of deleteOrder) {
             if (deleteFailed) {
                 break
             }
-            const idsForKind = result.candidates
+            const idsForKind = candidates
                 .filter((candidate) => candidate.kind === kind)
                 .map((candidate) => ({ id: candidate.id }))
             if (idsForKind.length === 0) {
@@ -700,7 +766,11 @@ export const deleteConfiguration = async (
         }
     }
 
-    await deleteCheckedMetadata(api, perCheckResults)
+    await deleteCheckedMetadata(
+        api,
+        perCheckResults,
+        sharedFlagIds(request, entries)
+    )
 
     // Dev inspection — full per-check detail on the browser console
     console.log('perCheckResults:', perCheckResults)

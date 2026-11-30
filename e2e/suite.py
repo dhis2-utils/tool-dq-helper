@@ -263,7 +263,8 @@ def generated(api, de_name):
 def check_import(api, results, seeded, tag):
     objects = generated(api, seeded["de_name"])
     counts = {k: len(v) for k, v in objects.items()}
-    expected = {"indicators": INDICATOR_COUNT, "predictors": 1, "dataElements": 1}
+    # No disaggregation: threshold, outlier flag, all and any flags
+    expected = {"indicators": INDICATOR_COUNT, "predictors": 4, "dataElements": 4}
     results.record(f"{tag}import-metadata-created", counts == expected, f"found {counts}")
     stored = api.store_get(DQ_STORE, "outliers") or []
     ours = [e for e in stored if seeded["de_id"] in e]
@@ -272,26 +273,33 @@ def check_import(api, results, seeded, tag):
 
 
 def check_period_windows(api, results, seeded, tag):
-    """The predictor and the consistency indicator use the period type's windows."""
+    """The predictors and the consistency indicator use the period type's windows."""
     samples, window, name_text = PERIODS[seeded["period_type"]]
     predictors = api.get(
         "predictors",
         filter=f"name:like:DQ - {seeded['de_name']}",
-        fields="periodType,sequentialSampleCount,generator[expression]",
+        fields="name,periodType,sequentialSampleCount,organisationUnitDescendants,generator[expression]",
     )["predictors"]
     minimum = 6 if seeded["period_type"] == "Monthly" else 4
-    gens = [p["generator"]["expression"] for p in predictors]
+    threshold = [p for p in predictors if "outlier threshold" in p["name"]]
+    gens = [p["generator"]["expression"] for p in threshold]
     results.record(
         f"{tag}threshold-minimum-history",
         len(gens) == 1 and gens[0].startswith(f"if(count(#{{{seeded['de_id']}}}) >= {minimum}, "),
-        gens[0][:60] if gens else "no predictor",
+        gens[0][:60] if gens else "no threshold predictor",
     )
-    got = [(p["periodType"], p["sequentialSampleCount"]) for p in predictors]
+    expected = sorted(
+        [samples, 0, window, window]
+    )
+    got = sorted(p["sequentialSampleCount"] for p in predictors)
+    types = {p["periodType"] for p in predictors}
+    descendants = {p["organisationUnitDescendants"] for p in predictors}
     results.record(
         f"{tag}predictor-period-windows",
-        got == [(seeded["period_type"], samples)],
-        f"{got}",
+        got == expected and types == {seeded["period_type"]} and descendants == {"DESCENDANTS"},
+        f"samples {got}, period types {types}, {descendants}",
     )
+    flags = [p for p in predictors if "reported in all" in p["name"]]
     consistency = api.get(
         "indicators",
         filter=[f"name:like:DQ - {seeded['de_name']}", "name:like:consistently"],
@@ -300,9 +308,8 @@ def check_period_windows(api, results, seeded, tag):
     ok = (
         len(consistency) == 1
         and name_text in consistency[0]["name"]
-        and f"periodOffset(-{window})" in consistency[0]["numerator"]
-        and f"periodOffset(-{window + 1})" not in consistency[0]["numerator"]
-        and f"periodOffset(-{2 * window})" in consistency[0]["denominator"]
+        and len(flags) == 1
+        and f"== {window}," in flags[0]["generator"]["expression"]
     )
     results.record(
         f"{tag}consistency-window",
@@ -327,9 +334,6 @@ def check_expressions(api, results, objects, tag):
     results.record(f"{tag}expressions-valid", not bad, "; ".join(bad))
 
 
-GUARD = {"Monthly": "if([days] <= 31, 1, 0)", "Quarterly": "if([days] <= 92, 1, 0)"}
-
-
 def indicator_expressions(api, seeded):
     return api.get(
         "indicators",
@@ -339,22 +343,32 @@ def indicator_expressions(api, seeded):
     )["indicators"]
 
 
-def check_guards(api, results, seeded, tag):
-    """Completeness counts values; the other four indicators carry the period guard."""
-    guard = GUARD[seeded["period_type"]]
+def check_flag_indicators(api, results, seeded, tag):
+    """The indicators count or sum stored flags: no subExpression, no period guard."""
     bad = []
-    for ind in indicator_expressions(api, seeded):
-        if "completeness" in ind["name"]:
-            if ind["numerator"] != f"#{{{seeded['de_id']}}}.aggregationType(COUNT)" or "[days]" in ind["denominator"]:
-                bad.append(f"completeness: {ind['numerator']} / {ind['denominator']}")
-        elif not ind["denominator"].endswith(f" * {guard}"):
-            bad.append(f"{ind['name']}: {ind['denominator'][-40:]}")
-    results.record(f"{tag}period-guards", not bad, "; ".join(bad))
+    inds = indicator_expressions(api, seeded)
+    for ind in inds:
+        text = ind["numerator"] + " " + ind["denominator"]
+        if "subExpression" in text or "[days]" in text or "periodOffset" in text:
+            bad.append(f"{ind['name']}: {text[:60]}")
+        if "completeness" in ind["name"] and ind["numerator"] != f"#{{{seeded['de_id']}}}.aggregationType(COUNT)":
+            bad.append(f"completeness: {ind['numerator']}")
+        if "values that are outliers" in ind["name"] and not (
+            ind["numerator"].startswith("firstNonNull(#{")
+            and ind["denominator"] == f"#{{{seeded['de_id']}}}.aggregationType(COUNT)"
+        ):
+            bad.append(f"outliers (%): {ind['numerator']} / {ind['denominator']}")
+        if "consistently" in ind["name"] and not ind["numerator"].startswith("firstNonNull(#{"):
+            bad.append(f"consistency: {ind['numerator']}")
+    results.record(f"{tag}flag-indicators", len(inds) == INDICATOR_COUNT and not bad, "; ".join(bad))
 
 
-def downgrade_to_1_0(api, seeded):
-    """Rewrite a configuration as 1.0.x left it: no guards, the subExpression
-    completeness numerator, no expression version in the data store."""
+V3_SUFFIX = "_V3§"
+
+
+def downgrade_to_1_1(api, seeded):
+    """Make a configuration look as 1.1.0 left it: no flag objects, indicators
+    that do not read them, expression version 2 in the data store."""
     inds = api.get(
         "indicators",
         filter=f"name:like:DQ - {seeded['de_name']}",
@@ -362,23 +376,33 @@ def downgrade_to_1_0(api, seeded):
         paging="false",
     )["indicators"]
     for ind in inds:
-        ind["denominator"] = ind["denominator"].replace(f" * {GUARD['Monthly']}", "")
-        if "completeness" in ind["name"]:
-            ind["numerator"] = f"subExpression(if(isNotNull(#{{{seeded['de_id']}}}), 1, 0))"
+        ind["numerator"] = f"#{{{seeded['de_id']}}}"
+        ind["denominator"] = "1"
     api.post("metadata", {"indicators": inds}).raise_for_status()
+    flag_ids = {"dataElements": [], "predictors": []}
     for key in DQ_KEYS:
         entries = api.store_get(DQ_STORE, key) or []
         for entry in entries:
             for config in entry.values():
                 if config.get("§DE_SOURCE§", "").split(".")[0] == seeded["de_id"]:
-                    for k in [k for k in config if k in ("§EXPR_VERSION§", "§COMPL_FORM§")]:
+                    for k in [k for k in config if k.endswith(V3_SUFFIX)]:
+                        kind = "predictors" if k.startswith("§PD_") else "dataElements"
+                        if key != "completeness":
+                            flag_ids[kind].append({"id": config[k]})
                         del config[k]
+                    config["§EXPR_VERSION§"] = "2"
         api.store_put(DQ_STORE, key, entries)
+    for kind in ("predictors", "dataElements"):
+        api.session.post(
+            f"{api.base}/api/metadata",
+            params={"importStrategy": "DELETE"},
+            json={kind: flag_ids[kind]},
+        ).raise_for_status()
 
 
 def check_threshold_edit(api, results, seeded, value):
     predictors = api.find("predictors", f"DQ - {seeded['de_name']}")
-    names = [p["name"] for p in predictors]
+    names = [p["name"] for p in predictors if "outlier threshold" in p["name"]]
     ok = len(names) == 1 and f"modified-Z {value}" in names[0]
     results.record("edit-threshold-renames-predictor", ok, f"{names}")
 
@@ -402,8 +426,8 @@ def check_removed(api, results, seeded, tag):
 
 def preview_lists_all(app):
     rows = app.section("Preview", "Import").locator("tbody tr").count()
-    # 1 data element, 1 predictor, 5 indicators.
-    return rows >= 7, f"{rows} rows"
+    # 4 data elements, 4 predictors, 5 indicators.
+    return rows >= 13, f"{rows} rows"
 
 
 def configure(app, results, seeded, level_label, tag):
@@ -464,18 +488,20 @@ def drive_app(api, results, env, seeded, app_key, shots):
             app.edit_threshold(monthly["de_name"], new_k)
             check_threshold_edit(api, results, monthly, new_k)
 
-            check_guards(api, results, monthly, "")
+            check_flag_indicators(api, results, monthly, "")
 
-            # A configuration from 1.0.x: the card offers the update, which
-            # restores the guards; removal must still pass the safety checks.
-            downgrade_to_1_0(api, monthly)
+            # A configuration from 1.1.0: the card offers the update, which
+            # adds the flag objects and rewrites the indicators; removal must
+            # still pass the safety checks.
+            downgrade_to_1_1(api, monthly)
             app.open(major)
             app.tab("Configuration")
-            offered = app.card(monthly["de_name"]).get_by_role("button", name="Update expressions").count() == 1
-            results.record("update-offered-for-old-expressions", offered)
+            offered = app.card(monthly["de_name"]).get_by_role("button", name="Update configuration").count() == 1
+            results.record("update-offered-for-old-configuration", offered)
             app.update_expressions(monthly["de_name"])
-            check_guards(api, results, monthly, "updated-")
-            gone = app.card(monthly["de_name"]).get_by_role("button", name="Update expressions").count() == 0
+            check_import(api, results, monthly, "updated-")
+            check_flag_indicators(api, results, monthly, "updated-")
+            gone = app.card(monthly["de_name"]).get_by_role("button", name="Update configuration").count() == 0
             results.record("update-clears-outdated-marker", gone)
 
             app.remove(monthly["de_name"], delete_metadata=True)
@@ -488,7 +514,7 @@ def drive_app(api, results, env, seeded, app_key, shots):
                 configure(app, results, other, level_label, tag)
                 objects = check_import(api, results, other, tag)
                 check_period_windows(api, results, other, tag)
-                check_guards(api, results, other, tag)
+                check_flag_indicators(api, results, other, tag)
                 check_expressions(api, results, objects, tag)
                 app.tab("Configuration")
                 app.remove(other["de_name"], delete_metadata=True)

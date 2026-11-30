@@ -192,7 +192,7 @@ class App:
             self.settle()
 
     def update_expressions(self, data_element):
-        self.card(data_element).get_by_role("button", name="Update expressions").click()
+        self.card(data_element).get_by_role("button", name="Update configuration").click()
         dialog = self.root.get_by_role("dialog")
         dialog.get_by_role("button", name="Update", exact=True).click()
         dialog.wait_for(state="detached", timeout=120_000)

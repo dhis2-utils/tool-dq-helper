@@ -239,17 +239,22 @@ const UpdateExpressionsModal = ({
     onConfirm: () => void
 }) => (
     <Modal position="middle" onClose={onCancel}>
-        <ModalTitle>{i18n.t('Update expressions')}</ModalTitle>
+        <ModalTitle>{i18n.t('Update configuration')}</ModalTitle>
         <ModalContent>
             <p>
                 {i18n.t(
-                    "Update the indicator expressions of '{{- name}}' to the current version?",
+                    "Update the configuration of '{{- name}}' to the current version?",
                     { name }
                 )}
             </p>
             <p>
                 {i18n.t(
-                    'The indicators keep their names and IDs, so charts and dashboards keep working. Values in the period type of the data set do not change. In longer periods, completeness becomes correct and the other metrics show no value instead of a wrong one.'
+                    'The update adds predictors and data elements that store outlier and reporting flags for each org unit and period, and rewrites the indicators to use them. The indicators keep their names and IDs, so charts and dashboards keep working. The outlier threshold is kept.'
+                )}
+            </p>
+            <p>
+                {i18n.t(
+                    'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run the threshold predictor group and then the flag predictor group for past periods, one year at a time, outside working hours. Some values in the period type of the data set change; see the user guide.'
                 )}
             </p>
         </ModalContent>
@@ -327,14 +332,14 @@ export const OverviewPage = ({
         setUpdating(null)
         setBusy(true)
         try {
-            await updateExpressions(api, id)
+            await updateExpressions(api, id, baseConfig)
             alerts.showSuccess(
-                i18n.t("Expressions updated for '{{- name}}'.", { name })
+                i18n.t("Configuration updated for '{{- name}}'.", { name })
             )
             await refresh()
         } catch (error) {
             alerts.showError(
-                i18n.t('Failed to update expressions ({{- message}})', {
+                i18n.t('Failed to update configuration ({{- message}})', {
                     message: errorMessage(error),
                 })
             )
@@ -440,7 +445,7 @@ export const OverviewPage = ({
                                             })
                                         }
                                     >
-                                        {i18n.t('Update expressions')}
+                                        {i18n.t('Update configuration')}
                                     </Button>
                                 )}
                                 {element.configs.outliers && (
@@ -490,11 +495,11 @@ export const OverviewPage = ({
                             {isOutdated(element.configs) && (
                                 <Tooltip
                                     content={i18n.t(
-                                        'Created with an earlier version. Its indicators give wrong values in quarterly and yearly layouts.'
+                                        'Created with an earlier version. Its indicators show no value, or wrong values, in quarters and years. Update it to store flags that add up in any period.'
                                     )}
                                 >
                                     <Tag neutral>
-                                        {i18n.t('Expressions outdated')}
+                                        {i18n.t('Outdated configuration')}
                                     </Tag>
                                 </Tooltip>
                             )}

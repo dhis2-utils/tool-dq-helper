@@ -63,6 +63,14 @@ const outlierMetadataLabels = (): LabelMap => ({
     ],
     '§IN_NOUTLIER_PROP_V2§': ['indicator', i18n.t('Excluding outliers (%)')],
     '§IN_OUTLIER_VAL_V2§': ['indicator', i18n.t('Outlier values')],
+    // Stored flags (1.2)
+    '§DE_OUTLIERS_V3§': [
+        'dataElement',
+        i18n.t('Outlier values (data element)'),
+    ],
+    '§PD_OUTLIERS_V3§': ['predictor', i18n.t('Outlier values (predictor)')],
+    '§DE_REPORTED_V3§': ['dataElement', i18n.t('Reported (data element)')],
+    '§PD_REPORTED_V3§': ['predictor', i18n.t('Reported (predictor)')],
 })
 
 const consistencyMetadataLabels = (): LabelMap => ({
@@ -84,6 +92,23 @@ const consistencyMetadataLabels = (): LabelMap => ({
     ],
     '§IN_CONS_PROP§': ['indicator', i18n.t('Consistent reporting (%)')],
     '§IN_CONS_PROP_V2§': ['indicator', i18n.t('Consistent reporting (%)')],
+    // Stored flags (1.2)
+    '§DE_CONS_ALL_V3§': [
+        'dataElement',
+        i18n.t('Reported in all of the last periods (data element)'),
+    ],
+    '§PD_CONS_ALL_V3§': [
+        'predictor',
+        i18n.t('Reported in all of the last periods (predictor)'),
+    ],
+    '§DE_CONS_ANY_V3§': [
+        'dataElement',
+        i18n.t('Reported in any of the last periods (data element)'),
+    ],
+    '§PD_CONS_ANY_V3§': [
+        'predictor',
+        i18n.t('Reported in any of the last periods (predictor)'),
+    ],
 })
 
 const completenessMetadataLabels = (): LabelMap => ({
@@ -183,6 +208,7 @@ export const collectTemplateEntries = (): Record<string, TemplateEntry> => {
         templateConsistency(),
         templateCompleteness(),
         templateCompletenessDisaggregated(),
+        // The 'total' variant has every outlier object
         templateHybridOutlier(),
         templateHybridConsistency(),
         templateHybridCompleteness(),

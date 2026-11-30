@@ -15,7 +15,7 @@ import type { D2Api } from './api'
 import { buildPendingImport } from './configure'
 import { deleteConfiguration } from './deletion'
 import { runImport } from './importer'
-import { initialiseDataStore } from './initialise'
+import { initialiseDataStore, migrateBaseConfig } from './initialise'
 import { updateOutlierThreshold } from './threshold'
 import type { BaseConfig, StoreEntry } from './types'
 
@@ -120,8 +120,11 @@ maybe('live: hybrid configuration lifecycle', () => {
                 'dataStore/dqConfig/baseConfig'
             )
         }
+        // Installs from before 1.2 get the flags group here
+        baseConfig = await migrateBaseConfig(api, baseConfig)
         expect(baseConfig.userGroup).toHaveLength(11)
         expect(baseConfig.predictorGroupThreshold).toHaveLength(11)
+        expect(baseConfig.predictorGroupFlags).toHaveLength(11)
     })
 
     test('previews and imports a modified-Z configuration', async () => {

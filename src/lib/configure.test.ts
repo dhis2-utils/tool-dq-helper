@@ -110,32 +110,144 @@ describe('buildPendingImport', () => {
         const { api } = makeApi()
         const pending = await buildPendingImport(api, baseRequest, () => {})
 
-        // V2 hybrid: one threshold DE + one threshold predictor, all
-        // metrics are indicators
-        expect(pending.outlier.metadata.dataElements).toHaveLength(1)
-        expect(pending.outlier.metadata.predictors).toHaveLength(1)
+        // No disaggregation: threshold and outlier flag; consistency
+        // all/any flags; completeness counts values (indicator only)
+        expect(pending.outlier.metadata.dataElements).toHaveLength(2)
+        expect(pending.outlier.metadata.predictors).toHaveLength(2)
         expect(pending.outlier.metadata.indicators).toHaveLength(3)
-        expect(pending.consistency.metadata.dataElements).toBeUndefined()
-        expect(pending.consistency.metadata.predictors).toBeUndefined()
+        expect(pending.consistency.metadata.dataElements).toHaveLength(2)
+        expect(pending.consistency.metadata.predictors).toHaveLength(2)
         expect(pending.consistency.metadata.indicators).toHaveLength(1)
         expect(pending.completeness.metadata.dataElements).toBeUndefined()
+        expect(pending.completeness.metadata.predictors).toBeUndefined()
         expect(pending.completeness.metadata.indicators).toHaveLength(1)
     })
 
-    it('gives the outlier values indicator a factor-1 type and a non-summing denominator', async () => {
+    it('adds the reported flag for the total of a disaggregated element', async () => {
+        for (const approach of ['anyValue', 'proxy'] as const) {
+            const { api } = makeApi()
+            // oxlint-disable-next-line no-await-in-loop -- two cases, each with its own fake
+            const pending = await buildPendingImport(
+                api,
+                {
+                    ...baseRequest,
+                    completenessApproach: approach,
+                    proxyOperandId: `${DE_ID}.Coc00000001`,
+                },
+                () => {}
+            )
+            expect(pending.outlier.metadata.dataElements).toHaveLength(3)
+            expect(pending.outlier.metadata.predictors).toHaveLength(3)
+            const reportedId = pending.outlier.config['§DE_REPORTED_V3§']
+            const reported = (pending.outlier.metadata.predictors || []).find(
+                (predictor) => predictor.output?.id === reportedId
+            )
+            // The total: #{DE}, not the proxy operand
+            expect(reported?.generator?.expression).toBe(
+                `if(isNotNull(#{${DE_ID}}), 1, 0)`
+            )
+            expect(reported?.sequentialSampleCount).toBe(0)
+            const outlierProp = (
+                pending.outlier.metadata.indicators || []
+            ).find((indicator) =>
+                indicator.name.includes('values that are outliers')
+            )
+            expect(outlierProp?.denominator).toBe(`#{${reportedId}}`)
+        }
+    })
+
+    it('stores flags with predictors and no subExpression or period guard', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const text = JSON.stringify([
+            pending.outlier.metadata,
+            pending.consistency.metadata,
+            pending.completeness.metadata,
+        ])
+        expect(text).not.toContain('subExpression')
+        expect(text).not.toContain('[days]')
+        expect(text).not.toContain('periodOffset')
+        const predictors = [
+            ...(pending.outlier.metadata.predictors || []),
+            ...(pending.consistency.metadata.predictors || []),
+        ]
+        expect(predictors).toHaveLength(4)
+        for (const predictor of predictors) {
+            expect(predictor.organisationUnitDescendants).toBe('DESCENDANTS')
+            expect(predictor.periodType).toBe('Monthly')
+            expect(predictor.annualSampleCount).toBe(0)
+            expect(predictor.outputCombo).toEqual({ id: 'DefaultCoc1' })
+            expect(predictor.organisationUnitLevels).toEqual([
+                { id: 'OuLevel0001' },
+            ])
+        }
+        const dataElements = [
+            ...(pending.outlier.metadata.dataElements || []),
+            ...(pending.consistency.metadata.dataElements || []),
+        ]
+        for (const dataElement of dataElements) {
+            expect(dataElement.zeroIsSignificant).toBe(false)
+            expect(dataElement.aggregationType).toBe('SUM')
+        }
+        expect(pending.outlier.config['§EXPR_VERSION§']).toBe('3')
+    })
+
+    it('guards the outlier flag on the threshold', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const threshold = pending.outlier.config['§DE_THRESHOLD_V2§']
+        const flag = (pending.outlier.metadata.predictors || []).find(
+            (predictor) =>
+                predictor.output?.id ===
+                pending.outlier.config['§DE_OUTLIERS_V3§']
+        )
+        // Without isNotNull a missing threshold reads as 0 and every value
+        // in a facility's first periods would be stored as an outlier
+        expect(flag?.generator?.expression).toBe(
+            `if(isNotNull(#{${threshold}}) && #{${DE_ID}} > #{${threshold}}, #{${DE_ID}}, 0)`
+        )
+        expect(flag?.sequentialSampleCount).toBe(0)
+        expect(flag?.generator?.missingValueStrategy).toBe(
+            'SKIP_IF_ALL_VALUES_MISSING'
+        )
+    })
+
+    it('builds the indicators from the stored flags', async () => {
+        const { api } = makeApi()
+        const pending = await buildPendingImport(api, baseRequest, () => {})
+        const outliers = pending.outlier.config['§DE_OUTLIERS_V3§']
+        const byName = (suffix: string) =>
+            [
+                ...(pending.outlier.metadata.indicators || []),
+                ...(pending.consistency.metadata.indicators || []),
+            ].find((indicator) => indicator.name.endsWith(suffix))
+        expect(byName('values that are outliers (%)')).toMatchObject({
+            numerator: `firstNonNull(#{${outliers}}.aggregationType(COUNT), 0)`,
+            denominator: `#{${DE_ID}}.aggregationType(COUNT)`,
+        })
+        expect(byName('outlier values')).toMatchObject({
+            numerator: `#{${outliers}}`,
+            denominator: '1',
+        })
+        expect(byName('excluding outliers (%)')).toMatchObject({
+            numerator: `#{${DE_ID}} - firstNonNull(#{${outliers}}, 0)`,
+            denominator: `#{${DE_ID}}`,
+        })
+        expect(byName('last 12 months (%)')).toMatchObject({
+            numerator: `firstNonNull(#{${pending.consistency.config['§DE_CONS_ALL_V3§']}}, 0)`,
+            denominator: `#{${pending.consistency.config['§DE_CONS_ANY_V3§']}}`,
+        })
+    })
+
+    it('gives the outlier values indicator a factor-1 type', async () => {
         const { api } = makeApi()
         const pending = await buildPendingImport(api, baseRequest, () => {})
 
         const values = (pending.outlier.metadata.indicators || []).find(
             (indicator) => indicator.name?.endsWith('outlier values')
         )
-        expect(values).toBeDefined()
         // A percentage type (factor 100) would report the value x100
         expect(values?.indicatorType).toEqual({ id: 'IndTypeNum1' })
-        // aggregationType(MAX) keeps the denominator at 1 when aggregating,
-        // so higher levels sum the outlying values instead of averaging them
-        expect(values?.denominator).toContain('.aggregationType(MAX)')
-        expect(values?.numerator).toContain(`#{${DE_ID}}`)
         // The other two outlier indicators stay percentages
         const percentages = (pending.outlier.metadata.indicators || []).filter(
             (indicator) => indicator.name?.endsWith('(%)')
@@ -204,24 +316,6 @@ describe('buildPendingImport', () => {
         expect(indicator.description).toContain('correct for any period')
     })
 
-    it('guards every subExpression denominator with the period length', async () => {
-        const { api } = makeApi()
-        const pending = await buildPendingImport(api, baseRequest, () => {})
-        const guarded = [
-            ...(pending.outlier.metadata.indicators || []),
-            ...(pending.consistency.metadata.indicators || []),
-        ]
-        expect(guarded).toHaveLength(4)
-        for (const indicator of guarded) {
-            expect(indicator.denominator).toMatch(
-                / \* if\(\[days\] <= 31, 1, 0\)$/
-            )
-            // [days] does not work inside a subExpression
-            expect(indicator.numerator).not.toContain('[days]')
-        }
-        expect(pending.outlier.config['§EXPR_VERSION§']).toBe('2')
-    })
-
     it('warns about data sets with an attribute combination', async () => {
         const plain = makeApi()
         const { api } = fakeApi({
@@ -250,24 +344,20 @@ describe('buildPendingImport', () => {
         expect(quiet.join(' ')).not.toContain('attribute combination')
     })
 
-    it('uses the plain subExpression indicator for the any-value approach', async () => {
+    it('sums the reported flag for the any-value approach', async () => {
         const { api } = makeApi()
         const pending = await buildPendingImport(
             api,
             { ...baseRequest, completenessApproach: 'anyValue' },
             () => {}
         )
-        // #{DE} inside a subExpression is the facility total across
-        // disaggregations, so no predictor/DE is needed any more
         expect(pending.completeness.metadata.dataElements).toBeUndefined()
         expect(pending.completeness.metadata.predictors).toBeUndefined()
+        const reportedId = pending.outlier.config['§DE_REPORTED_V3§']
+        expect(pending.completeness.config['§DE_REPORTED_V3§']).toBe(reportedId)
         const indicator = (pending.completeness.metadata.indicators || [])[0]
-        expect(indicator.numerator).toBe(
-            `subExpression(if(isNotNull(#{${DE_ID}}), 1, 0))`
-        )
-        expect(indicator.denominator).toBe(
-            `R{${DS_ID}.EXPECTED_REPORTS} * if([days] <= 31, 1, 0)`
-        )
+        expect(indicator.numerator).toBe(`#{${reportedId}}`)
+        expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
         // The 1.0.x description, so 1.0.x configurations match this form
         expect(indicator.description).toBe(
             'Measles new data element completeness, defined as 100 x (count of orgunits reporting)/(expected reports). An orgunit counts as reporting if it has a value for any disaggregation.'
@@ -292,17 +382,6 @@ describe('buildPendingImport', () => {
             'SKIP_IF_ANY_VALUE_MISSING'
         )
         expect(predictor.organisationUnitDescendants).toBe('DESCENDANTS')
-        // Indicators compare against the generated threshold DE
-        const thresholdDeId = pending.outlier.config[
-            '§DE_THRESHOLD_V2§'
-        ] as string
-        for (const indicator of pending.outlier.metadata.indicators || []) {
-            expect(indicator.numerator).toContain('subExpression(')
-        }
-        const outlierProp = (pending.outlier.metadata.indicators || []).find(
-            (indicator) => indicator.name.includes('values that are outliers')
-        )
-        expect(outlierProp?.numerator).toContain(`#{${thresholdDeId}}`)
     })
 
     const withPeriodType = (periodType: string): FakeApi => {
@@ -335,9 +414,9 @@ describe('buildPendingImport', () => {
             'DQ - Measles new facilities consistently reporting last 12 months (%)'
         )
         expect(consistency.shortName).toBe('Measles new reported 12 mnths (%)')
-        expect(consistency.numerator).toContain('periodOffset(-12)')
-        expect(consistency.numerator).not.toContain('periodOffset(-13)')
-        expect(consistency.denominator).toContain('periodOffset(-24)')
+        const all = (pending.consistency.metadata.predictors || [])[0]
+        expect(all.sequentialSampleCount).toBe(12)
+        expect(all.generator?.expression).toContain('== 12,')
         const predictor = (pending.outlier.metadata.predictors || [])[0]
         expect(predictor.periodType).toBe('Monthly')
         expect(predictor.sequentialSampleCount).toBe(12)
@@ -376,7 +455,7 @@ describe('buildPendingImport', () => {
         ).rejects.toThrow('WeeklyWednesday')
     })
 
-    it('uses the quarterly windows and guard', async () => {
+    it('uses the quarterly windows', async () => {
         const { api } = withPeriodType('Quarterly')
         const pending = await buildPendingImport(api, baseRequest, () => {})
         const predictor = (pending.outlier.metadata.predictors || [])[0]
@@ -385,12 +464,21 @@ describe('buildPendingImport', () => {
         const consistency = (pending.consistency.metadata.indicators || [])[0]
         expect(consistency.name).toContain('last 4 quarters')
         expect(consistency.shortName).toContain('4 qtrs')
-        expect(consistency.numerator).toContain('== 4,')
-        expect(consistency.numerator).toContain('periodOffset(-4)')
-        expect(consistency.numerator).not.toContain('periodOffset(-5)')
-        expect(consistency.denominator).toContain('periodOffset(-8)')
-        expect(consistency.denominator).toContain('if([days] <= 92, 1, 0)')
+        for (const flag of pending.consistency.metadata.predictors || []) {
+            expect(flag.periodType).toBe('Quarterly')
+            expect(flag.sequentialSampleCount).toBe(4)
+        }
+        expect(
+            (pending.consistency.metadata.predictors || [])[0].generator
+                ?.expression
+        ).toContain('== 4,')
+        for (const flag of pending.outlier.metadata.predictors || []) {
+            expect(flag.periodType).toBe('Quarterly')
+        }
         expect(JSON.stringify(pending.outlier.metadata)).not.toMatch(/month/i)
+        expect(JSON.stringify(pending.consistency.metadata)).not.toMatch(
+            /month/i
+        )
     })
 
     describe('conflict detection', () => {
@@ -439,4 +527,70 @@ describe('buildPendingImport', () => {
             }
         })
     })
+})
+
+describe('predictor output data elements', () => {
+    // No metric may rely on zeros reaching analytics: every data element a
+    // predictor writes must say explicitly that zeros are not stored.
+    const cases = [
+        { periodType: 'Monthly', approach: 'standard' },
+        { periodType: 'Monthly', approach: 'anyValue' },
+        { periodType: 'Monthly', approach: 'proxy' },
+        { periodType: 'Monthly', approach: 'standard', operand: true },
+        { periodType: 'Quarterly', approach: 'standard' },
+        { periodType: 'Quarterly', approach: 'anyValue' },
+        { periodType: 'Quarterly', approach: 'proxy' },
+    ] as const
+
+    it.each(cases)(
+        'set zeroIsSignificant false ($periodType, $approach)',
+        async ({ periodType, approach, ...rest }) => {
+            const operand = 'operand' in rest && rest.operand
+            const monthly = makeApi()
+            const { api } = fakeApi({
+                onGet: (resource, params) =>
+                    resource === `dataSets/${DS_ID}`
+                        ? {
+                              id: DS_ID,
+                              name: 'DS',
+                              shortName: 'DS',
+                              periodType,
+                          }
+                        : monthly.api.get(resource, params),
+            })
+            for (const method of ['modZ', 'sd'] as const) {
+                // oxlint-disable-next-line no-await-in-loop -- two methods, one fake
+                const pending = await buildPendingImport(
+                    api,
+                    {
+                        ...baseRequest,
+                        deSourceId: operand ? `${DE_ID}.Coc00000001` : DE_ID,
+                        outlierMethod: method,
+                        completenessApproach: approach,
+                        proxyOperandId: `${DE_ID}.Coc00000001`,
+                    },
+                    () => {}
+                )
+                const bundles = [
+                    pending.outlier.metadata,
+                    pending.consistency.metadata,
+                    pending.completeness.metadata,
+                ]
+                const dataElements = bundles.flatMap(
+                    (bundle) => bundle.dataElements || []
+                )
+                const outputs = bundles
+                    .flatMap((bundle) => bundle.predictors || [])
+                    .map((predictor) => predictor.output?.id)
+                expect(outputs.length).toBeGreaterThanOrEqual(4)
+                for (const output of outputs) {
+                    const dataElement = dataElements.find(
+                        (item) => item.id === output
+                    )
+                    expect(dataElement).toBeDefined()
+                    expect(dataElement?.zeroIsSignificant).toBe(false)
+                }
+            }
+        }
+    )
 })

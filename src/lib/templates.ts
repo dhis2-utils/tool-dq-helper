@@ -449,22 +449,25 @@ export const templateOutlier = (): MetadataBundle => {
 }
 
 // ---------------------------------------------------------------------------
-// V2 "hybrid" templates (2026): one threshold predictor + one threshold data
-// element per configuration; every metric is a subExpression indicator that
-// needs no predictor. Requires DHIS2 2.40.2+ (multi-item subExpressions and
-// periodOffset inside subExpression — see
-// docs/explorations/subexpression-metadata-simplification.md).
+// Current templates. Version 1.0 introduced them as the "hybrid" (V2)
+// layout: one threshold predictor, every metric a subExpression indicator.
+// Version 1.2 ("v1.5", EXPR_VERSION 3) stores per-facility flags with
+// predictors again and lets the indicators count or sum them, so every
+// metric adds up correctly in quarters and years (docs/hybrid-templates.md).
+//
+// The indicator, threshold data element and threshold predictor keep their
+// V2 placeholder keys (§..._V2§), so updated configurations keep their UIDs
+// and stored configurations still self-identify by keys ending in _V2. The
+// flag objects added in 1.2 use keys ending in _V3.
 //
 // The legacy templates above are kept verbatim: the deletion safety gates
 // still match configurations created by earlier versions against them.
-// V2 placeholder keys end in _V2 so stored configurations self-identify.
 
 // Period profiles: the windows for each supported data set period type.
 // Wording that depends on the period type goes through text placeholders
 // (§PERIOD§ etc.), so the deletion gate, which turns placeholders into
 // wildcards, matches every profile - and the names created by 1.0.x,
-// which are the monthly profile's text. The monthly profile must keep
-// producing exactly the 1.0.x metadata.
+// which are the monthly profile's text.
 
 export type PeriodKind = 'monthly' | 'quarterly'
 
@@ -482,12 +485,10 @@ export interface PeriodProfile {
     /** Periods a facility must have reported in to count as consistent. */
     consistencyWindow: number
     /**
-     * Longest period, in days, that the period guard lets through. A
-     * subExpression is evaluated per facility per *query* period, so in a
-     * longer period the metrics would be computed on period totals and
-     * give wrong values; the guard makes them blank instead.
+     * Suggested relative start of the flags job, in days: it must cover
+     * the last complete period (3 months, or 6 months for quarterly data).
      */
-    maxDays: number
+    flagsJobDays: number
     /** Values of the period text placeholders. */
     text: Record<string, string>
 }
@@ -498,14 +499,13 @@ const PROFILES: Record<PeriodKind, PeriodProfile> = {
         thresholdSamples: 12,
         minSamples: 6,
         consistencyWindow: 12,
-        maxDays: 31,
+        flagsJobDays: 92,
         text: {
             '§PERIOD§': 'month',
             '§PERIOD_ADVERB§': 'monthly',
             '§THRESHOLD_WINDOW§': '12 months',
             '§CONS_WINDOW§': '12 months',
             '§CONS_WINDOW_SHORT§': '12 mnths',
-            '§CONS_HISTORY§': '12+ months',
         },
     },
     quarterly: {
@@ -514,14 +514,13 @@ const PROFILES: Record<PeriodKind, PeriodProfile> = {
         thresholdSamples: 8,
         minSamples: 4,
         consistencyWindow: 4,
-        maxDays: 92,
+        flagsJobDays: 183,
         text: {
             '§PERIOD§': 'quarter',
             '§PERIOD_ADVERB§': 'quarterly',
             '§THRESHOLD_WINDOW§': '8 quarters',
             '§CONS_WINDOW§': '4 quarters',
             '§CONS_WINDOW_SHORT§': '4 qtrs',
-            '§CONS_HISTORY§': '4+ quarters',
         },
     },
 }
@@ -547,42 +546,63 @@ export const periodProfile = (periodType: string): PeriodProfile | null => {
 export const MONTHLY = PROFILES.monthly
 
 /**
- * Version of the indicator expressions. Configurations without
- * §EXPR_VERSION§ (1.0.x) have no period guard and the subExpression
- * completeness numerator; the Configuration tab offers to update them.
+ * Version of the configuration layout. Configurations without
+ * §EXPR_VERSION§ are 1.0.x, '2' is 1.1.0 (subExpression indicators with
+ * a period guard), '3' is 1.2 (stored flags). The Configuration tab offers
+ * to update older V2 configurations.
  */
-export const EXPR_VERSION = '2'
-
-/** Multiplier that blanks a denominator in periods longer than the profile's. */
-export const periodGuard = (profile: PeriodProfile): string =>
-    `if([days] <= ${profile.maxDays}, 1, 0)`
-
-/** periodOffset references -from..-to for a source item, as 0/1 terms. */
-const reportedTerms = (from: number, to: number): string =>
-    Array.from(
-        { length: to - from + 1 },
-        (_, i) => `if(isNotNull(#{§DE_SOURCE§}.periodOffset(-${i + from})),1,0)`
-    ).join('+')
-
-/** Count of non-missing periods in the consistency window (0..N). */
-const reportedInWindow = (profile: PeriodProfile): string =>
-    reportedTerms(1, profile.consistencyWindow)
+export const EXPR_VERSION = '3'
 
 /**
- * History probe: reports N to 2N periods back. A facility is only
- * assessable for "consistently reporting the last N periods" if it was
- * already reporting N+ periods ago - otherwise the metric is not
- * computable (blank), rather than 0%, so facilities in their first
- * window don't drag down aggregated consistency.
+ * Settings shared by the flag predictors. DESCENDANTS: equivalent to
+ * SELECTED when the level is the data-registration level, and SELECTED
+ * predictors generate nothing on 2.43 (DHIS2-21966,
+ * docs/bugs/01-predictor-selected-no-predictions).
  */
-const reportedBeforeWindow = (profile: PeriodProfile): string =>
-    reportedTerms(profile.consistencyWindow, 2 * profile.consistencyWindow)
+const flagPredictor = (
+    periodType: string,
+    samples: number
+): Record<string, unknown> => ({
+    annualSampleCount: 0,
+    organisationUnitLevels: [{ id: '§OU_LEVEL§' }],
+    organisationUnitDescendants: 'DESCENDANTS',
+    outputCombo: { id: '§COC_DEFAULT§' },
+    periodType,
+    sequentialSampleCount: samples,
+    sequentialSkipCount: 0,
+})
+
+/**
+ * Settings shared by the flag data elements. Not in any data set:
+ * predictors write and soft-delete values of such data elements (tested
+ * on 2.43.2.1). zeroIsSignificant false: a flag is stored only when true,
+ * so no metric depends on a stored zero.
+ */
+const flagDataElement = (): Record<string, unknown> => ({
+    aggregationType: 'SUM',
+    domainType: 'AGGREGATE',
+    valueType: 'NUMBER',
+    zeroIsSignificant: false,
+})
+
+/**
+ * Which objects the outlier check needs:
+ * - 'plain': the source has at most one value per facility and period (no
+ *   disaggregation, or one disaggregation monitored). Outliers (%) counts
+ *   the source values.
+ * - 'total': the total of a disaggregated data element ("Total, any
+ *   disaggregation" and "Total, one disaggregation as proxy"). A
+ *   "reported" flag (1 when the facility reported the total) is stored, and
+ *   outliers (%) and any-disaggregation completeness count it.
+ */
+export type OutlierVariant = 'plain' | 'total'
 
 export const templateHybridOutlier = (
     profile: PeriodProfile = MONTHLY,
-    periodType = 'Monthly'
+    periodType = 'Monthly',
+    variant: OutlierVariant = 'total'
 ): MetadataBundle => {
-    const guard = periodGuard(profile)
+    const reported = variant === 'total'
     return {
         dataElements: [
             {
@@ -596,18 +616,39 @@ export const templateHybridOutlier = (
                 valueType: 'INTEGER_ZERO_OR_POSITIVE',
                 zeroIsSignificant: false,
             },
+            {
+                ...flagDataElement(),
+                description:
+                    'Auto-generated by the DQ tool. The §NAME§ value of an orgunit (facility) in a §PERIOD§ where it is above its outlier threshold. Nothing is stored for other values.',
+                id: '§DE_OUTLIERS_V3§',
+                name: 'DQ - §NAME§ value if outlier',
+                shortName: '§SHORTNAME§ if outlier',
+            },
+            ...(reported
+                ? [
+                      {
+                          ...flagDataElement(),
+                          description:
+                              'Auto-generated by the DQ tool. 1 for each orgunit (facility) and §PERIOD§ with a §NAME§ value (any disaggregation).',
+                          id: '§DE_REPORTED_V3§',
+                          name: 'DQ - §NAME§ reported (total)',
+                          shortName: '§SHORTNAME§ reported',
+                      },
+                  ]
+                : []),
         ],
         indicators: [
             {
                 annualized: false,
-                // Guarded on the threshold too: a value without a threshold
-                // (e.g. a facility's first months) is unassessable, not an
-                // outlier — inside subExpressions DHIS2 replaces null items
-                // with 0 except within isNull/isNotNull, so an unguarded
-                // comparison would flag every thresholdless value.
-                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), 1, 0)) * ${guard}`,
-                denominatorDescription:
-                    'Orgunits reporting §NAME§ this §PERIOD§ with an outlier threshold',
+                // Counts reported facility-periods: the reported flag for a
+                // total (a COUNT of the total would count each
+                // disaggregation), the values otherwise.
+                denominator: reported
+                    ? '#{§DE_REPORTED_V3§}'
+                    : '#{§DE_SOURCE§}.aggregationType(COUNT)',
+                denominatorDescription: reported
+                    ? 'Orgunits reporting §NAME§ (orgunit-§PERIOD§s)'
+                    : '§NAME§ count of reported values',
                 description:
                     'The percentage of orgunits (facilities) reporting a §NAME§ value this §PERIOD§ whose value is an outlier, i.e. above the outlier threshold (§THRESHOLD_DESC§).',
                 id: '§IN_OUTLIER_PROP_V2§',
@@ -615,27 +656,20 @@ export const templateHybridOutlier = (
                     id: '§IN_TYPE§',
                 },
                 name: 'DQ - §NAME§ values that are outliers (%)',
+                // firstNonNull: 0 % when values were reported but no
+                // outlier is stored.
                 numerator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, 1, 0), 0))',
+                    'firstNonNull(#{§DE_OUTLIERS_V3§}.aggregationType(COUNT), 0)',
                 numeratorDescription: '§NAME§ outlier count',
                 shortName: '§SHORTNAME§ outlier (%)',
             },
             {
                 annualized: false,
                 decimals: 0,
-                // The reported value itself, for dashboards and pivot
-                // tables that list the outlying values. Blank unless the
-                // value is an outlier: the guarded denominator is 0 both
-                // for non-outliers and for unassessable facility-months,
-                // and DHIS2 renders a zero denominator as no value — the
-                // same "only outliers are visible" behaviour the retired
-                // outlier-values data element had (it stored no zeros).
-                // aggregationType(MAX) instead of the default SUM keeps
-                // the denominator at 1 when aggregating, so higher levels
-                // show the SUM of the outlying values, not their average.
-                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, 1, 0), 0)).aggregationType(MAX) * ${guard}`,
-                denominatorDescription:
-                    'Orgunits reporting a §NAME§ value above the outlier threshold',
+                // The stored outlier values, summed. Blank where nothing is
+                // stored (no outlier, or not assessable).
+                denominator: '1',
+                denominatorDescription: 'One',
                 description:
                     'The §NAME§ values that are outliers, i.e. above the outlier threshold (§THRESHOLD_DESC§), aggregated as the sum of those values. Blank when the value is not an outlier, and when the facility-§PERIOD§ cannot be assessed (no value or no threshold).',
                 id: '§IN_OUTLIER_VAL_V2§',
@@ -646,17 +680,15 @@ export const templateHybridOutlier = (
                     id: '§IN_TYPE_NUM§',
                 },
                 name: 'DQ - §NAME§ outlier values',
-                numerator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, #{§DE_SOURCE§}, 0), 0))',
+                numerator: '#{§DE_OUTLIERS_V3§}',
                 numeratorDescription:
                     '§NAME§ values above the outlier threshold',
                 shortName: '§SHORTNAME§ outlier values',
             },
             {
                 annualized: false,
-                denominator: `subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), #{§DE_SOURCE§}, 0)) * ${guard}`,
-                denominatorDescription:
-                    '§NAME§ (values with an outlier threshold)',
+                denominator: '#{§DE_SOURCE§}',
+                denominatorDescription: '§NAME§',
                 description:
                     '§NAME§ excluding values that are outliers, as a percentage of all §NAME§ values. Outliers are values above the outlier threshold (§THRESHOLD_DESC§). This indicator gives an indication of the significance/impact of outliers for the data element; a value of 100% means that there are no outliers.',
                 id: '§IN_NOUTLIER_PROP_V2§',
@@ -665,7 +697,7 @@ export const templateHybridOutlier = (
                 },
                 name: 'DQ - §NAME§ excluding outliers (%)',
                 numerator:
-                    'subExpression(if(isNotNull(#{§DE_SOURCE§}) && isNotNull(#{§DE_THRESHOLD_V2§}), if(#{§DE_SOURCE§} <= #{§DE_THRESHOLD_V2§}, #{§DE_SOURCE§}, 0), 0))',
+                    '#{§DE_SOURCE§} - firstNonNull(#{§DE_OUTLIERS_V3§}, 0)',
                 numeratorDescription: '§NAME§ excluding outliers',
                 shortName: '§SHORTNAME§ excl outl (%)',
             },
@@ -687,9 +719,7 @@ export const templateHybridOutlier = (
                         id: '§OU_LEVEL§',
                     },
                 ],
-                // DESCENDANTS: equivalent to SELECTED when the level is the
-                // data-registration level, and SELECTED predictors generate
-                // nothing on 2.43 (docs/bugs/01-predictor-selected-no-predictions)
+                // DESCENDANTS: see flagPredictor.
                 organisationUnitDescendants: 'DESCENDANTS',
                 output: {
                     id: '§DE_THRESHOLD_V2§',
@@ -701,21 +731,79 @@ export const templateHybridOutlier = (
                 sequentialSampleCount: profile.thresholdSamples,
                 sequentialSkipCount: 0,
             },
+            {
+                ...flagPredictor(periodType, 0),
+                generator: {
+                    description:
+                        '§NAME§ if above the outlier threshold, else nothing',
+                    // isNotNull: in a predictor a missing threshold reads
+                    // as 0, so without it every value in a facility's
+                    // first periods (no threshold yet) would be stored as
+                    // an outlier.
+                    expression:
+                        'if(isNotNull(#{§DE_THRESHOLD_V2§}) && #{§DE_SOURCE§} > #{§DE_THRESHOLD_V2§}, #{§DE_SOURCE§}, 0)',
+                    missingValueStrategy: 'SKIP_IF_ALL_VALUES_MISSING',
+                    slidingWindow: false,
+                },
+                id: '§PD_OUTLIERS_V3§',
+                name: 'DQ - §NAME§ value if outlier',
+                shortName: '§SHORTNAME§ if outlier',
+                output: { id: '§DE_OUTLIERS_V3§' },
+            },
+            ...(reported
+                ? [
+                      {
+                          ...flagPredictor(periodType, 0),
+                          generator: {
+                              description:
+                                  '1 if §NAME§ has a value (any disaggregation)',
+                              expression: 'if(isNotNull(#{§DE_SOURCE§}), 1, 0)',
+                              missingValueStrategy:
+                                  'SKIP_IF_ALL_VALUES_MISSING',
+                              slidingWindow: false,
+                          },
+                          id: '§PD_REPORTED_V3§',
+                          name: 'DQ - §NAME§ reported (total)',
+                          shortName: '§SHORTNAME§ reported',
+                          output: { id: '§DE_REPORTED_V3§' },
+                      },
+                  ]
+                : []),
         ],
     }
 }
 
 export const templateHybridConsistency = (
-    profile: PeriodProfile = MONTHLY
+    profile: PeriodProfile = MONTHLY,
+    periodType = 'Monthly'
 ): MetadataBundle => {
+    const window = profile.consistencyWindow
     return {
+        dataElements: [
+            {
+                ...flagDataElement(),
+                description:
+                    'Auto-generated by the DQ tool. 1 for each orgunit (facility) and §PERIOD§ where §NAME§ was reported in all of the previous §CONS_WINDOW§.',
+                id: '§DE_CONS_ALL_V3§',
+                name: 'DQ - §NAME§ reported in all of the last §CONS_WINDOW§',
+                shortName: '§SHORTNAME§ rep all §CONS_WINDOW_SHORT§',
+            },
+            {
+                ...flagDataElement(),
+                description:
+                    'Auto-generated by the DQ tool. 1 for each orgunit (facility) and §PERIOD§ where §NAME§ was reported in any of the previous §CONS_WINDOW§.',
+                id: '§DE_CONS_ANY_V3§',
+                name: 'DQ - §NAME§ reported in any of the last §CONS_WINDOW§',
+                shortName: '§SHORTNAME§ rep any §CONS_WINDOW_SHORT§',
+            },
+        ],
         indicators: [
             {
                 annualized: false,
                 decimals: 1,
-                denominator: `subExpression(if(${reportedBeforeWindow(profile)} > 0 && ${reportedInWindow(profile)} > 0, 1, 0)) * ${periodGuard(profile)}`,
+                denominator: '#{§DE_CONS_ANY_V3§}',
                 denominatorDescription:
-                    'Orgunits reporting §NAME§ in any of the last §CONS_WINDOW§, with §CONS_HISTORY§ of reporting history',
+                    'Orgunits reporting §NAME§ in any of the last §CONS_WINDOW§',
                 description:
                     'The percentage of facilities that reported §NAME§ in all the previous §CONS_WINDOW§, out of those facilities that reported §NAME§ in any of the previous §CONS_WINDOW§.',
                 id: '§IN_CONS_PROP_V2§',
@@ -723,10 +811,41 @@ export const templateHybridConsistency = (
                     id: '§IN_TYPE§',
                 },
                 name: 'DQ - §NAME§ facilities consistently reporting last §CONS_WINDOW§ (%)',
-                numerator: `subExpression(if(${reportedInWindow(profile)} == ${profile.consistencyWindow}, 1, 0))`,
+                // firstNonNull: 0 % when no facility reported in all periods
+                numerator: 'firstNonNull(#{§DE_CONS_ALL_V3§}, 0)',
                 numeratorDescription:
                     'Orgunits reporting §NAME§ in all the last §CONS_WINDOW§',
                 shortName: '§SHORTNAME§ reported §CONS_WINDOW_SHORT§ (%)',
+            },
+        ],
+        predictors: [
+            {
+                ...flagPredictor(periodType, window),
+                generator: {
+                    description:
+                        '1 if §NAME§ was reported in all of the previous §CONS_WINDOW§',
+                    expression: `if(sum(if(isNotNull(#{§DE_SOURCE§}),1,0)) == ${window},1,0)`,
+                    missingValueStrategy: 'SKIP_IF_ALL_VALUES_MISSING',
+                    slidingWindow: false,
+                },
+                id: '§PD_CONS_ALL_V3§',
+                name: 'DQ - §NAME§ reported in all of the last §CONS_WINDOW§',
+                shortName: '§SHORTNAME§ rep all §CONS_WINDOW_SHORT§',
+                output: { id: '§DE_CONS_ALL_V3§' },
+            },
+            {
+                ...flagPredictor(periodType, window),
+                generator: {
+                    description:
+                        '1 if §NAME§ was reported in any of the previous §CONS_WINDOW§',
+                    expression: 'if(isNotNull(sum(#{§DE_SOURCE§})),1,0)',
+                    missingValueStrategy: 'SKIP_IF_ALL_VALUES_MISSING',
+                    slidingWindow: false,
+                },
+                id: '§PD_CONS_ANY_V3§',
+                name: 'DQ - §NAME§ reported in any of the last §CONS_WINDOW§',
+                shortName: '§SHORTNAME§ rep any §CONS_WINDOW_SHORT§',
+                output: { id: '§DE_CONS_ANY_V3§' },
             },
         ],
     }
@@ -737,13 +856,13 @@ export const templateHybridConsistency = (
  * - 'count': counts stored values, `#{§DE_SOURCE§}.aggregationType(COUNT)`.
  *   Used when there is at most one value per facility and period: a data
  *   element without disaggregation, or one disaggregation (a single
- *   monitored one, or the proxy). Correct for any query period, because
- *   it counts facility-periods, and for data sets with an attribute
+ *   monitored one, or the proxy). It counts facility-periods, so it is
+ *   correct in any period, and for data sets with an attribute
  *   combination, whose expected reports are per facility and attribute
  *   option.
- * - 'any': a facility reports when any disaggregation has a value. Needs a
- *   subExpression, which is evaluated per query period, so it carries the
- *   period guard.
+ * - 'any': a facility reports when any disaggregation has a value. Sums
+ *   the "reported" flag that the outlier check stores
+ *   (§DE_REPORTED_V3§, recorded in the completeness configuration too).
  */
 export type CompletenessForm = 'count' | 'any'
 
@@ -770,36 +889,29 @@ export const COMPLETENESS_TEXT: Record<
 }
 
 export const templateHybridCompleteness = (
-    profile: PeriodProfile = MONTHLY,
     form: CompletenessForm = 'any'
-): MetadataBundle => {
-    const expected = 'R{§DS_SOURCE§.EXPECTED_REPORTS}'
-    return {
-        indicators: [
-            {
-                annualized: false,
-                denominator:
-                    form === 'count'
-                        ? expected
-                        : `${expected} * ${periodGuard(profile)}`,
-                denominatorDescription: '§NAME_DS§ - Expected reports',
-                description:
-                    '§NAME§ data element completeness, defined as 100 x (§COMPL_NUM_DESC§)/(expected reports).§COMPL_NOTE§',
-                id: '§IN_COMPL_V2§',
-                indicatorType: {
-                    id: '§IN_TYPE§',
-                },
-                name: 'DQ - §NAME§ data element completeness (%)',
-                numerator:
-                    form === 'count'
-                        ? '#{§DE_SOURCE§}.aggregationType(COUNT)'
-                        : 'subExpression(if(isNotNull(#{§DE_SOURCE§}), 1, 0))',
-                numeratorDescription: '§NAME§ §COMPL_NUM_TEXT§',
-                shortName: '§SHORTNAME§ completeness (%)',
+): MetadataBundle => ({
+    indicators: [
+        {
+            annualized: false,
+            denominator: 'R{§DS_SOURCE§.EXPECTED_REPORTS}',
+            denominatorDescription: '§NAME_DS§ - Expected reports',
+            description:
+                '§NAME§ data element completeness, defined as 100 x (§COMPL_NUM_DESC§)/(expected reports).§COMPL_NOTE§',
+            id: '§IN_COMPL_V2§',
+            indicatorType: {
+                id: '§IN_TYPE§',
             },
-        ],
-    }
-}
+            name: 'DQ - §NAME§ data element completeness (%)',
+            numerator:
+                form === 'count'
+                    ? '#{§DE_SOURCE§}.aggregationType(COUNT)'
+                    : '#{§DE_REPORTED_V3§}',
+            numeratorDescription: '§NAME§ §COMPL_NUM_TEXT§',
+            shortName: '§SHORTNAME§ completeness (%)',
+        },
+    ],
+})
 
 /**
  * Substitute stored placeholder values into a template. Two passes: a
