@@ -481,7 +481,7 @@ export const buildPendingImport = async (
     if (attributeCombo && attributeCombo !== 'default') {
         onWarning(
             i18n.t(
-                'The data set has the attribute combination {{- combo}}. Thresholds and flags are calculated for each attribute option. Completeness can be above 100 % where data are entered for an option that is not assigned to the org unit. Values by attribute option have not been tested yet.',
+                'The data set has the attribute combination {{- combo}}. Thresholds and flags are calculated for each attribute option. Completeness can be above 100 % where data are entered for an option that is not assigned to the org unit.',
                 { combo: attributeCombo }
             )
         )
