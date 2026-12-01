@@ -320,7 +320,9 @@ const StoredFlagsNotice = ({ periodType }: { periodType: string }) => {
         <NoticeBox title={i18n.t('Predictor jobs needed')}>
             <p>
                 {i18n.t(
-                    'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.'
+                    'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.',
+                    // The text contains ": ", which i18next reads as a namespace separator
+                    { nsSeparator: '-:-' }
                 )}
             </p>
             <p>
@@ -331,6 +333,7 @@ const StoredFlagsNotice = ({ periodType }: { periodType: string }) => {
                             'DQ - Data quality predictors (thresholds)',
                         flagsGroup: 'DQ - Data quality predictors (flags)',
                         days: profile?.flagsJobDays ?? 92,
+                        nsSeparator: '-:-',
                     }
                 )}
             </p>

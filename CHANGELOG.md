@@ -26,7 +26,12 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   delete (stored values or their change log, E4030) to
   `DQ - (removed) <name> [<UID>]` and removes them from the tool's group, so
   the same data element can be configured again. The message lists the new
-  names. The user docs explain how to delete them later.
+  names. The user docs explain how to delete them later. A data element that
+  DHIS2 refuses to delete for another reason, for example because an
+  indicator uses it, is not renamed, and the message gives the reason.
+- When removal keeps the completeness indicator, the predictor of the
+  "reported" flag that it reads stays in the predictor groups, so the
+  scheduled job continues to update the flag.
 
 ### Changed
 

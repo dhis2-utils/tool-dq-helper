@@ -74,7 +74,9 @@ export const InstructionsPage = () => (
         <h3>{i18n.t('After importing')}</h3>
         <p>
             {i18n.t(
-                'The metrics come from values that predictors store for each org unit and period: an outlier threshold, and flags for outliers and reporting. Schedule two predictor jobs that run every night, in this order, and finish before analytics:'
+                'The metrics come from values that predictors store for each org unit and period: an outlier threshold, and flags for outliers and reporting. Schedule two predictor jobs that run every night, in this order, and finish before analytics:',
+                // The text contains ": ", which i18next reads as a namespace separator
+                { nsSeparator: '-:-' }
             )}
         </p>
         <ol>

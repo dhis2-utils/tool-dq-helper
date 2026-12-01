@@ -432,10 +432,38 @@ describe('deleteConfiguration (stored flags)', () => {
         }
     }
 
+    // The error the data engine throws for a refused delete (HTTP 409).
+    // DHIS2 uses E4030 for every refusal and names the blocking object.
+    const refusal = (blocker: string): Error =>
+        Object.assign(new Error('Conflict'), {
+            details: {
+                message:
+                    'One or more errors occurred, please see full details in import report.',
+                response: {
+                    typeReports: [
+                        {
+                            objectReports: [
+                                {
+                                    errorReports: [
+                                        {
+                                            errorCode: 'E4030',
+                                            message: `Object could not be deleted because it is associated with another object: ${blocker}`,
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        })
+
     const makeFlagsApi = (
         renamed: string | null = null,
-        // Data elements DHIS2 refuses to delete (stored values, E4030)
-        undeletable: string[] = []
+        // Data elements DHIS2 refuses to delete because of stored values
+        undeletable: string[] = [],
+        // Data elements DHIS2 refuses to delete because an indicator uses them
+        inUse: string[] = []
     ): FakeApi => {
         const bundle = objects(renamed)
         const byFilter = (
@@ -493,10 +521,14 @@ describe('deleteConfiguration (stored flags)', () => {
                 ).map((item) => item.id)
                 if (
                     resource === 'metadata' &&
-                    params?.importStrategy === 'DELETE' &&
-                    posted.some((id) => undeletable.includes(id))
+                    params?.importStrategy === 'DELETE'
                 ) {
-                    throw new Error('E4030 DataValueChangelog')
+                    if (posted.some((id) => inUse.includes(id))) {
+                        throw refusal('Indicator (My own indicator)')
+                    }
+                    if (posted.some((id) => undeletable.includes(id))) {
+                        throw refusal('DataValueChangelog')
+                    }
                 }
                 return { status: 'OK' }
             },
@@ -578,6 +610,29 @@ describe('deleteConfiguration (stored flags)', () => {
         expect(outcome.message).toContain('Consistency metadata: deleted.')
     })
 
+    it('does not rename a data element that an indicator uses', async () => {
+        const fake = makeFlagsApi(null, [ids.thrDe], [ids.outDe])
+        const outcome = await runFlags(fake)
+        expect(outcome.hasWarnings).toBe(true)
+        expect(outcome.message).toContain('Outliers metadata: delete failed')
+        expect(outcome.message).toContain(
+            `${ids.outDe}: Object could not be deleted because it is associated with another object: Indicator (My own indicator)`
+        )
+        // The data element with stored values is still renamed, and reported
+        expect(outcome.message).toContain(
+            '1 data element(s) with stored values were renamed to'
+        )
+        const renames = fake
+            .find('post', 'metadata')
+            .filter((call) => call.params?.importStrategy === undefined)
+            .flatMap(
+                (call) =>
+                    (call.data as { dataElements?: MetadataObject[] })
+                        .dataElements || []
+            )
+        expect(renames.map((object) => object.id)).toEqual([ids.thrDe])
+    })
+
     it('keeps the reported flag when the completeness indicator stays', async () => {
         const fake = makeFlagsApi(ids.compl)
         const outcome = await runFlags(fake)
@@ -588,6 +643,25 @@ describe('deleteConfiguration (stored flags)', () => {
         expect(deleted).not.toContain(ids.repPd)
         expect(deleted).toContain(ids.outDe)
         expect(deleted).toContain(ids.allDe)
+        // The kept predictor goes back into the flags group, so the
+        // scheduled job keeps updating the flag
+        const lastFlagsPut = fake
+            .find('put', 'predictorGroups')
+            .findLast((call) => call.id === flagsBase.predictorGroupFlags)
+        const members = (
+            (lastFlagsPut?.data as { predictors: { id: string }[] } | undefined)
+                ?.predictors || []
+        ).map((member) => member.id)
+        expect(members).toContain(ids.repPd)
+    })
+
+    it('leaves the reported predictor out of the groups when everything is deleted', async () => {
+        const fake = makeFlagsApi()
+        await runFlags(fake)
+        const flagPuts = fake
+            .find('put', 'predictorGroups')
+            .filter((call) => call.id === flagsBase.predictorGroupFlags)
+        expect(flagPuts).toHaveLength(2)
     })
 })
 

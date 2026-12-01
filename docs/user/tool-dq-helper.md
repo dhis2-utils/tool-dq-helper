@@ -272,6 +272,10 @@ If an object fails a check, the tool keeps all the metadata of that metric and s
 
 DHIS2 does not delete a data element that has stored values, or a change log of stored values. After the predictors have run, this is the case for the threshold and flag data elements. The tool then renames each of them to `DQ - (removed) <old name> [<UID>]`, with a short name that starts with `removed <UID>`, and removes it from the tool's data element group. The message after the removal lists the new names. You can then configure the same data element again.
 
+The tool renames a data element only when stored values are the reason for the refusal. If DHIS2 refuses the delete for another reason, for example because one of your own indicators uses the data element, the tool does not rename it. The message gives the reason from DHIS2.
+
+If the completeness indicator is kept and reads the "reported" flag, the tool also keeps the data element and the predictor of that flag. The predictor stays in the tool's predictor groups, so the scheduled job continues to update the flag.
+
 The renamed data elements keep their stored values, which analytics still includes. To delete one later:
 
 > **Warning**

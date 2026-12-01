@@ -4,7 +4,7 @@
 import type { D2Api } from './api'
 import { errorMessage } from './api'
 import { editTimes } from './edits'
-import { removeFromGroup } from './importer'
+import { addToGroup, removeFromGroup } from './importer'
 import {
     CHECK_TYPES,
     labelMapsByCheck,
@@ -386,18 +386,62 @@ export const removedNames = (object: {
     return { name, shortName }
 }
 
+interface ImportErrorDetails {
+    details?: {
+        response?: {
+            typeReports?: {
+                objectReports?: { errorReports?: { message?: string }[] }[]
+            }[]
+        }
+    }
+}
+
+/** The error report messages of a refused metadata import. */
+const refusalMessages = (error: unknown): string[] => {
+    const typeReports =
+        (error as ImportErrorDetails)?.details?.response?.typeReports || []
+    const messages = typeReports
+        .flatMap((typeReport) => typeReport.objectReports || [])
+        .flatMap((objectReport) => objectReport.errorReports || [])
+        .map((report) => report.message || '')
+        .filter(Boolean)
+    return messages.length > 0 ? messages : [errorMessage(error)]
+}
+
+/**
+ * True when DHIS2 refused a delete because of stored values. DHIS2 uses
+ * E4030 for every refused delete and names the blocking object in the
+ * message: "... associated with another object: DataValueChangelog"
+ * for stored values, "...: Indicator (name)" for an indicator that
+ * uses the data element.
+ */
+export const refusedForStoredValues = (error: unknown): boolean =>
+    refusalMessages(error).some((message) =>
+        message.includes('associated with another object: DataValue')
+    )
+
+interface DeleteOrRenameResult {
+    // New names of the data elements that were renamed
+    renamed: string[]
+    // One message for each data element that was neither deleted nor renamed
+    failed: string[]
+}
+
 /**
  * Delete data elements one by one. DHIS2 refuses to delete a data element
- * that has stored values or a change log of them (E4030), which is the
- * case for every flag after the predictors have run. Such data elements
- * are renamed instead, so that the source data element can be configured
- * again; the caller has already removed them from the app's groups.
+ * that has stored values or a change log of them, which is the case for
+ * every flag after the predictors have run. Such data elements are
+ * renamed instead, so that the source data element can be configured
+ * again; the caller has already removed them from the app's groups. A
+ * data element that DHIS2 refuses to delete for another reason (for
+ * example, an indicator uses it) is left as it is and reported.
  */
 const deleteOrRenameDataElements = async (
     api: D2Api,
     ids: string[]
-): Promise<string[]> => {
+): Promise<DeleteOrRenameResult> => {
     const kept: string[] = []
+    const failed: string[] = []
     for (const id of ids) {
         try {
             // oxlint-disable-next-line no-await-in-loop -- one data element at a time, so one refusal does not block the others
@@ -406,12 +450,16 @@ const deleteOrRenameDataElements = async (
                 { dataElements: [{ id }] },
                 { importStrategy: 'DELETE', atomicMode: 'ALL' }
             )
-        } catch {
-            kept.push(id)
+        } catch (error) {
+            if (refusedForStoredValues(error)) {
+                kept.push(id)
+            } else {
+                failed.push(`${id}: ${refusalMessages(error).join('; ')}`)
+            }
         }
     }
     if (kept.length === 0) {
-        return []
+        return { renamed: [], failed }
     }
     const renamed: string[] = []
     await updateObjects(api, {
@@ -424,7 +472,7 @@ const deleteOrRenameDataElements = async (
             renamed.push(names.name)
         },
     })
-    return renamed
+    return { renamed, failed }
 }
 
 const configIds = (config: PlaceholderConfig, keys: string[]): string[] =>
@@ -448,6 +496,52 @@ const sharedFlagIds = (
         return []
     }
     return configIds(outlier, ['§DE_REPORTED_V3§', '§PD_REPORTED_V3§'])
+}
+
+/**
+ * When the completeness indicator stays, the "reported" flag that it
+ * reads stays too. Put the flag's predictor back in the predictor groups
+ * that the group cleanup took it out of, so that the scheduled jobs keep
+ * updating the flag.
+ */
+const restoreKeptFlagPredictor = async (
+    api: D2Api,
+    removal: {
+        request: DeleteRequest
+        entries: FoundEntries
+        perCheckResults: CheckResults
+    }
+): Promise<void> => {
+    const { request, entries, perCheckResults } = removal
+    const completeness = perCheckResults.completeness
+    const outlier = entries.outlierEntry?.[request.deId]
+    if (
+        sharedFlagIds(request, entries).length === 0 ||
+        !outlier ||
+        !perCheckResults.outliers?.ok ||
+        !completeness ||
+        completeness.deleted
+    ) {
+        return
+    }
+    const members = configIds(outlier, ['§PD_REPORTED_V3§']).map((id) => ({
+        id,
+    }))
+    const groupIds = [
+        request.baseConfig.predictorGroup,
+        request.baseConfig.predictorGroupFlags,
+    ].filter((groupId): groupId is string => Boolean(groupId))
+    if (members.length === 0) {
+        return
+    }
+    for (const groupId of groupIds) {
+        // oxlint-disable-next-line no-await-in-loop -- two groups, one after the other
+        await addToGroup(api, {
+            groupKind: 'predictorGroups',
+            groupId,
+            members,
+        })
+    }
 }
 
 export interface DeleteOutcome {
@@ -736,11 +830,16 @@ const deleteCheckedMetadata = async (
                 if (kind === 'dataElement') {
                     try {
                         // oxlint-disable-next-line no-await-in-loop -- see above
-                        result.renamed = await deleteOrRenameDataElements(
+                        const outcome = await deleteOrRenameDataElements(
                             api,
                             idsForKind.map((item) => item.id)
                         )
-                        continue
+                        result.renamed = outcome.renamed
+                        if (outcome.failed.length === 0) {
+                            continue
+                        }
+                        deleteFailReason =
+                            kind + 's: ' + outcome.failed.join('; ')
                     } catch (renameError) {
                         deleteFailReason =
                             kind + 's: ' + errorMessage(renameError)
@@ -777,8 +876,12 @@ const summarise = (perCheckResults: CheckResults): DeleteOutcome => {
             summaryParts.push(`${label} metadata: deleted.`)
         } else if (result.deleteError) {
             hasWarnings = true
+            const renamedNote =
+                result.renamed && result.renamed.length > 0
+                    ? ` ${result.renamed.length} data element(s) with stored values were renamed to: ${result.renamed.map((name) => `'${name}'`).join(', ')}.`
+                    : ''
             summaryParts.push(
-                `${label} metadata: delete failed (${result.deleteError}).`
+                `${label} metadata: delete failed (${result.deleteError}).${renamedNote}`
             )
         } else {
             hasWarnings = true
@@ -863,9 +966,7 @@ export const deleteConfiguration = async (
         perCheckResults,
         sharedFlagIds(request, entries)
     )
-
-    // Dev inspection — full per-check detail on the browser console
-    console.log('perCheckResults:', perCheckResults)
+    await restoreKeptFlagPredictor(api, { request, entries, perCheckResults })
 
     return summarise(perCheckResults)
 }
