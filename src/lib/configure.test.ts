@@ -18,6 +18,19 @@ const baseRequest: PreviewRequest = {
     userGroupId: USER_GROUP,
 }
 
+/** The one valid operand; DHIS2 lists none for an orphaned combination. */
+const operandsFor = (params?: QueryParams) => ({
+    dataElementOperands: String(params?.filter).includes('Coc00000001')
+        ? [
+              {
+                  id: `${DE_ID}.Coc00000001`,
+                  name: 'Measles new 0-11m',
+                  shortName: 'Measles new 0-11m',
+              },
+          ]
+        : [],
+})
+
 /** Fake serving everything buildPendingImport needs; no existing conflicts. */
 const makeApi = (overrides?: {
     deName?: string
@@ -37,15 +50,7 @@ const makeApi = (overrides?: {
                 }
             }
             if (resource === 'dataElementOperands') {
-                return {
-                    dataElementOperands: [
-                        {
-                            id: `${DE_ID}.Coc00000001`,
-                            name: 'Measles new 0-11m',
-                            shortName: 'Measles new 0-11m',
-                        },
-                    ],
-                }
+                return operandsFor(params)
             }
             if (resource === `dataSets/${DS_ID}`) {
                 return {
@@ -307,13 +312,28 @@ describe('buildPendingImport', () => {
         expect(pending.completeness.config['§COMPL_FORM§']).toBe('count')
     })
 
+    it('refuses a proxy disaggregation that DHIS2 lists no operand for', async () => {
+        const { api } = makeApi()
+        await expect(
+            buildPendingImport(
+                api,
+                {
+                    ...baseRequest,
+                    completenessApproach: 'proxy',
+                    proxyOperandId: `${DE_ID}.Orphan00001`,
+                },
+                () => {}
+            )
+        ).rejects.toThrow('Orphan00001')
+    })
+
     it('counts values for a data element without disaggregation', async () => {
         const { api } = makeApi()
         const pending = await buildPendingImport(api, baseRequest, () => {})
         const indicator = (pending.completeness.metadata.indicators || [])[0]
         expect(indicator.numerator).toBe(`#{${DE_ID}}.aggregationType(COUNT)`)
         expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
-        expect(indicator.description).toContain('correct for any period')
+        expect(indicator.description).toContain('counts more than once')
     })
 
     it('warns about data sets with an attribute combination', async () => {

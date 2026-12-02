@@ -69,6 +69,14 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
 ### Fixed
 
 - The preview no longer crashes on an instance without a percentage (factor 100) indicator type; it says which indicator type is missing.
+- The preview no longer crashes when the proxy disaggregation is not a
+  valid combination of the data element's categories (a combination left
+  behind after the categories changed). It names the combination and
+  refuses it.
+- The description of the counted completeness indicator no longer says that
+  each value counts once per organisation unit and period. It counts stored
+  values, so values in several disaggregations or above the configured level
+  count more than once. The user docs explain when this happens.
 
 ### Security
 

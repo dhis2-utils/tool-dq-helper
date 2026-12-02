@@ -875,7 +875,7 @@ export const COMPLETENESS_TEXT: Record<
         '§COMPL_FORM§': 'count',
         '§COMPL_NUM_DESC§': 'count of reported values',
         '§COMPL_NOTE§':
-            ' Each value counts once per orgunit and period, so the indicator is correct for any period.',
+            ' Counts stored values, so it adds up over any period. An orgunit with values in several disaggregations, or values stored above the configured level, counts more than once.',
         '§COMPL_NUM_TEXT§': 'count of reported values',
     },
     any: {

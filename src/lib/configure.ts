@@ -450,6 +450,37 @@ const fetchNamedRef = async (api: D2Api, id: string): Promise<NamedRef> => {
 }
 
 /**
+ * The proxy disaggregation as an operand. DHIS2 lists no operand for a
+ * category option combination that is linked to the category combination
+ * but is not a valid combination of its categories (left behind when the
+ * categories changed). Refuse it with a reason instead of failing later.
+ */
+const fetchProxyOperand = async (
+    api: D2Api,
+    operandId: string
+): Promise<NamedRef> => {
+    const result = await api.get<{ dataElementOperands: NamedRef[] }>(
+        'dataElementOperands',
+        { filter: `id:eq:${operandId}`, fields: 'name,shortName,id' }
+    )
+    const [operand] = result.dataElementOperands as (NamedRef | undefined)[]
+    if (operand) {
+        return operand
+    }
+    const cocId = operandId.split('.')[1]
+    const coc = await api.get<Partial<NamedRef>>(
+        `categoryOptionCombos/${cocId}`,
+        { fields: 'name' }
+    )
+    throw new Error(
+        i18n.t(
+            'The disaggregation {{- name}} ({{id}}) is not a valid combination of the categories of this data element. Choose another disaggregation, or repair the category combination first (data integrity checks in the Data Administration app).',
+            { name: coc?.name || '', id: cocId }
+        )
+    )
+}
+
+/**
  * Build all three metadata bundles for the selected configuration and
  * check for conflicts. This is the "Preview" action.
  */
@@ -519,7 +550,7 @@ export const buildPendingImport = async (
     let completeness
     if (request.completenessApproach === 'proxy') {
         // Use one specific disaggregation (operand) as proxy for the whole DE
-        const proxyOperand = await fetchNamedRef(
+        const proxyOperand = await fetchProxyOperand(
             api,
             request.proxyOperandId as string
         )
