@@ -86,9 +86,7 @@ All five indicators are correct in the period type of the data set and in longer
 - **Completeness**, **Values that are outliers (%)** and **consistency**: the share of facility-periods in the period. For example, the consistency of a year is the share of facility-months, among the facilities that reported in any of the previous 12 months, where the facility had reported in all of the previous 12 months.
 - **Outlier values**: the sum of the outlier values in the period.
 
-The indicators show 0 % when a facility reported but nothing is stored in the numerator, for example a month without outliers.
-
-Completeness is different: where a facility was expected to report but reported nothing, completeness is blank, not 0 %. In pivot tables and maps, turn on the option to show empty rows, or these facilities are hidden.
+The indicators show 0 % where the denominator has a value but nothing is stored in the numerator: for example a month without outliers, or, for completeness, a facility that was expected to report but reported nothing. They are blank where the denominator has no value, for example completeness where no reports were expected.
 
 You cannot break the indicators down by the categories of the source data element, for example by age group. The stored flags have no disaggregation, so most indicators return nothing for each category option, and **Excluding outliers (%)** shows 100 %. To monitor one disaggregation, configure that disaggregation on its own.
 
@@ -317,7 +315,7 @@ In the period type of the data set, the values are not the same as in version 1.
 - **Consistency** has no history check. Version 1.1 left out facilities in their first year (no value). Now they count as not consistent, so consistency is lower where facilities are new. Configurations from before version 1.0 worked the same way.
 - **Values that are outliers (%)** counts all reported values in the denominator, including the values of a facility's first months, which have no threshold yet. Version 1.1 counted only values with a threshold. No value can be an outlier without a threshold, so the share is slightly lower for new facilities.
 - **Excluding outliers (%)** includes values without a threshold in the numerator and the denominator.
-- The indicators show **0 % instead of no value** when values were reported but nothing is stored in the numerator.
+- The indicators show **0 % instead of no value** when values were reported but nothing is stored in the numerator. Completeness shows 0 % where reports were expected but nothing was reported.
 - Data sets with an attribute combination: thresholds and outliers are calculated for each attribute option. Version 1.1 added the values and the thresholds of the options together.
 
 ## Convert a configuration from before version 1.0 { #tool-dq-helper-convert-legacy }

@@ -55,7 +55,8 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   has no history check (new facilities count as not consistent), outliers
   (%) and excluding outliers (%) include values without a threshold, and the
   indicators show 0 % instead of no value where values were reported but
-  nothing is stored. Thresholds and outliers are calculated per attribute
+  nothing is stored. Completeness shows 0 % instead of no value where
+  reports were expected but nothing was reported. Thresholds and outliers are calculated per attribute
   option.
 - **Update configuration** (was **Update expressions**) on the Configuration
   tab now also updates 1.1.0 configurations: it adds the flag predictors and
@@ -68,8 +69,7 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   differences from 1.1.0, limits, updating 1.x configurations, and adopting
   the objects of configurations from before 1.0. `docs/hybrid-templates.md`
   describes the new design.
-- User documentation, limits: blank completeness where nothing was
-  reported, no breakdown by the source data element's categories, a
+- User documentation, limits: no breakdown by the source data element's categories, a
   different schedule for each predictor job on DHIS2 v43, moved or closed
   facilities, stored zeros, data outside the data set's org units,
   aggregation levels and rounding.

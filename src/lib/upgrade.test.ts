@@ -232,7 +232,7 @@ describe('updateExpressions', () => {
             `#{${cons['§DE_CONS_ANY_V3§']}}`
         )
         expect(byId.Compl000001.numerator).toBe(
-            `#{${DE}}.aggregationType(COUNT)`
+            `firstNonNull(#{${DE}}.aggregationType(COUNT), 0)`
         )
         for (const indicator of indicators) {
             expect(JSON.stringify(indicator)).not.toMatch(
@@ -271,7 +271,9 @@ describe('updateExpressions', () => {
         expect(reported).toBeTruthy()
         expect(created(fake).dataElements).toHaveLength(4)
         const byId = Object.fromEntries(posted(fake).map((i) => [i.id, i]))
-        expect(byId.Compl000001.numerator).toBe(`#{${reported}}`)
+        expect(byId.Compl000001.numerator).toBe(
+            `firstNonNull(#{${reported}}, 0)`
+        )
         expect(byId.OutProp0001.denominator).toBe(`#{${reported}}`)
         expect(stored(fake, 'completeness')['§COMPL_FORM§']).toBe('any')
         expect(stored(fake, 'completeness')['§DE_REPORTED_V3§']).toBe(reported)
@@ -289,7 +291,7 @@ describe('updateExpressions', () => {
         const byId = Object.fromEntries(posted(fake).map((i) => [i.id, i]))
         expect(byId.OutProp0001.denominator).toBe(`#{${reported}}`)
         expect(byId.Compl000001.numerator).toBe(
-            `#{${proxy}}.aggregationType(COUNT)`
+            `firstNonNull(#{${proxy}}.aggregationType(COUNT), 0)`
         )
     })
 

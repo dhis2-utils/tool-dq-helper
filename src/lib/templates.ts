@@ -903,10 +903,12 @@ export const templateHybridCompleteness = (
                 id: '§IN_TYPE§',
             },
             name: 'DQ - §NAME§ data element completeness (%)',
+            // firstNonNull: 0 % where reports were expected but nothing
+            // was reported; blank where none were expected.
             numerator:
                 form === 'count'
-                    ? '#{§DE_SOURCE§}.aggregationType(COUNT)'
-                    : '#{§DE_REPORTED_V3§}',
+                    ? 'firstNonNull(#{§DE_SOURCE§}.aggregationType(COUNT), 0)'
+                    : 'firstNonNull(#{§DE_REPORTED_V3§}, 0)',
             numeratorDescription: '§NAME§ §COMPL_NUM_TEXT§',
             shortName: '§SHORTNAME§ completeness (%)',
         },

@@ -306,7 +306,7 @@ describe('buildPendingImport', () => {
         const indicator = (pending.completeness.metadata.indicators || [])[0]
         // One value per facility and period: counted, no guard needed
         expect(indicator.numerator).toBe(
-            `#{${DE_ID}.Coc00000001}.aggregationType(COUNT)`
+            `firstNonNull(#{${DE_ID}.Coc00000001}.aggregationType(COUNT), 0)`
         )
         expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
         expect(pending.completeness.config['§COMPL_FORM§']).toBe('count')
@@ -331,7 +331,9 @@ describe('buildPendingImport', () => {
         const { api } = makeApi()
         const pending = await buildPendingImport(api, baseRequest, () => {})
         const indicator = (pending.completeness.metadata.indicators || [])[0]
-        expect(indicator.numerator).toBe(`#{${DE_ID}}.aggregationType(COUNT)`)
+        expect(indicator.numerator).toBe(
+            `firstNonNull(#{${DE_ID}}.aggregationType(COUNT), 0)`
+        )
         expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
         expect(indicator.description).toContain('counts more than once')
     })
@@ -397,7 +399,7 @@ describe('buildPendingImport', () => {
         const reportedId = pending.outlier.config['§DE_REPORTED_V3§']
         expect(pending.completeness.config['§DE_REPORTED_V3§']).toBe(reportedId)
         const indicator = (pending.completeness.metadata.indicators || [])[0]
-        expect(indicator.numerator).toBe(`#{${reportedId}}`)
+        expect(indicator.numerator).toBe(`firstNonNull(#{${reportedId}}, 0)`)
         expect(indicator.denominator).toBe(`R{${DS_ID}.EXPECTED_REPORTS}`)
         // The 1.0.x description, so 1.0.x configurations match this form
         expect(indicator.description).toBe(
