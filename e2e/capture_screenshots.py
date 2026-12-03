@@ -9,6 +9,7 @@ place, so reset the instance afterwards.
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from playwright.sync_api import sync_playwright
 import dq_ui
 
 APP_KEY = os.environ.get("APP_KEY", "tool-dq-helper")
+PREVIEW_HEADING = re.compile(r"^Preview$")
+PREVIEW_MAX_HEIGHT = 1600
 
 MAIN = {
     "data_set": "Child Health",
@@ -68,8 +71,42 @@ def capture(out):
                 page.set_viewport_size({"width": 1280, "height": 800})
             print("captured", path)
 
+        def shot_form(name):
+            """The whole page, with the window tall enough for the form."""
+            path = out / f"{name}.png"
+            form = app.root.locator("h2", has_text="Configure data quality metadata")
+            page.set_viewport_size({"width": 1280, "height": 3000})
+            app.settle()
+            box = form.first.locator("xpath=..").bounding_box()
+            height = int(box["y"] + box["height"] + 24)
+            page.set_viewport_size({"width": 1280, "height": max(height, 800)})
+            app.settle()
+            page.screenshot(path=path, animations="disabled")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("captured", path)
+
+        def shot_preview(name):
+            """The Preview panel, from its heading to the end of the Outliers
+            tables, at most PREVIEW_MAX_HEIGHT pixels: the full preview is
+            too tall to read in the documentation."""
+            path = out / f"{name}.png"
+            heading = app.root.locator("h3").filter(has_text=PREVIEW_HEADING).first
+            panel = heading.locator("xpath=..")
+            outliers = panel.locator("h4").filter(has_text="Outliers").first
+            page.set_viewport_size({"width": 1280, "height": 3000})
+            app.settle()
+            p_box = panel.bounding_box()
+            o_box = outliers.locator("xpath=..").bounding_box()
+            height = min(o_box["y"] + o_box["height"] + 16 - p_box["y"], PREVIEW_MAX_HEIGHT)
+            clip = {"x": p_box["x"], "y": p_box["y"], "width": p_box["width"], "height": height}
+            page.screenshot(path=path, clip=clip, animations="disabled")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("captured", path)
+
         app.open(major)
-        app.initialise_if_needed()
+        if app.initialise_if_needed():
+            # Reload, so the "Initialisation complete" alert is not in the shots.
+            app.open(major)
         shot("add-new-empty")
 
         # Filter the data set list.
@@ -84,9 +121,9 @@ def capture(out):
             "total-completeness": "total-completeness",
         }
         app.fill_form(**MAIN, shoot=lambda n: shot(names[n]))
-        shot("form-complete")
+        shot_form("form-complete")
         app.preview()
-        shot("preview", app.section("Preview", "Import"))
+        shot_preview("preview")
         app.import_previewed()
         shot("import-results", app.section("Import results", "Close"))
         app.close_results()
@@ -121,10 +158,7 @@ def capture(out):
         app.tab("Add new")
         app.fill_form(**THIRD)
         app.preview()
-        shot("preview-conflicts", app.section("Preview", "Import"))
-
-        app.tab("Instructions")
-        shot("instructions")
+        shot_preview("preview-conflicts")
         browser.close()
 
 

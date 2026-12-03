@@ -1,5 +1,5 @@
-import { defined, fakeApi } from './testUtils'
-import type { PlaceholderConfig } from './types'
+import { defined, fakeApi, fakeUids } from './testUtils'
+import type { BaseConfig, MetadataObject, PlaceholderConfig } from './types'
 import { isOutdated, updateExpressions } from './upgrade'
 
 const DE = 'SrcDe000001'
@@ -42,17 +42,49 @@ const completenessConfig = (): PlaceholderConfig => ({
     '§IN_COMPL_V2§': 'Compl000001',
 })
 
-const makeApi = (combo = 'default') => {
+const BASE: BaseConfig = {
+    userGroup: 'UserGrp0001',
+    dataElementGroup: 'DeGrp000001',
+    indicatorGroup: 'InGrp000001',
+    predictorGroup: 'PdGrp000001',
+    predictorGroupThreshold: 'PdGrpThr001',
+    predictorGroupAnalysis: 'PdGrpAna001',
+    predictorGroupConsistency: 'PdGrpCon001',
+    predictorGroupFlags: 'PdGrpFlg001',
+}
+
+const makeApi = (
+    combo = 'default',
+    complOverride?: Partial<PlaceholderConfig>
+) => {
+    const compl = { ...completenessConfig(), ...complOverride }
+    let uidCalls = 0
     const store = {
         outliers: [{ [DE]: outlierConfig() }],
         consistency: [{ [DE]: consistencyConfig() }],
-        completeness: [{ [DE]: completenessConfig() }],
+        completeness: [{ [compl['§DE_SOURCE§'] as string]: compl }],
     }
     return fakeApi({
         onGet: (resource, params) => {
             const key = resource.replace('dataStore/dqConfig/', '')
             if (key in store) {
                 return store[key as keyof typeof store]
+            }
+            if (resource === 'system/id') {
+                // Unique across calls
+                const count = Number(params?.limit) || 1
+                uidCalls += 1
+                return {
+                    codes: fakeUids(count).map((uid) =>
+                        uid.replace('Uid', `U${uidCalls}d`).slice(0, 11)
+                    ),
+                }
+            }
+            if (resource.startsWith('dataElementGroups/')) {
+                return { dataElements: [] }
+            }
+            if (resource.startsWith('predictorGroups/')) {
+                return { predictors: [] }
             }
             if (resource === 'indicators') {
                 const ids = String(params?.filter)
@@ -101,6 +133,22 @@ const makeApi = (combo = 'default') => {
     })
 }
 
+/** The flag objects created by the update (one metadata POST). */
+const created = (fake: ReturnType<typeof makeApi>) =>
+    defined(
+        fake
+            .find('post', 'metadata')
+            .map(
+                (call) =>
+                    call.data as {
+                        dataElements?: MetadataObject[]
+                        predictors?: MetadataObject[]
+                    }
+            )
+            .find((data) => (data.dataElements || []).length > 0),
+        'flag objects POST'
+    )
+
 const posted = (fake: ReturnType<typeof makeApi>) =>
     fake
         .find('post', 'metadata')
@@ -112,15 +160,21 @@ const posted = (fake: ReturnType<typeof makeApi>) =>
 
 const postedPredictor = (fake: ReturnType<typeof makeApi>) =>
     defined(
-        fake.find('post', 'metadata').flatMap(
-            (call) =>
-                (
-                    call.data as {
-                        predictors?: { generator: Record<string, string> }[]
-                    }
-                ).predictors || []
-        )[0],
-        'predictor POST'
+        fake
+            .find('post', 'metadata')
+            .flatMap(
+                (call) =>
+                    (
+                        call.data as {
+                            predictors?: {
+                                id: string
+                                generator: Record<string, string>
+                            }[]
+                        }
+                    ).predictors || []
+            )
+            .find((predictor) => predictor.id === 'ThrPd000001'),
+        'threshold predictor POST'
     )
 
 const stored = (
@@ -137,52 +191,115 @@ const stored = (
     )[0][DE]
 
 describe('updateExpressions', () => {
-    it('adds the monthly guard and the COUNT numerator to a 1.0.x configuration', async () => {
+    it('adds the flag objects and rewrites the indicators of a 1.0.x configuration', async () => {
         const fake = makeApi()
-        await updateExpressions(fake.api, DE)
+        await updateExpressions(fake.api, DE, BASE)
+        // No disaggregation: outlier, all and any flags; no reported flag
+        const flags = created(fake)
+        expect(flags.dataElements).toHaveLength(3)
+        expect(flags.predictors).toHaveLength(3)
+        for (const object of [
+            ...(flags.dataElements || []),
+            ...(flags.predictors || []),
+        ]) {
+            expect(JSON.stringify(object)).not.toContain('§')
+            expect(object.sharing).toBeDefined()
+        }
+        for (const predictor of flags.predictors || []) {
+            expect(predictor.organisationUnitLevels).toEqual([
+                { id: 'OuLevel0001' },
+            ])
+            expect(predictor.outputCombo).toEqual({ id: 'DefaultCoc1' })
+            expect(predictor.periodType).toBe('Monthly')
+        }
+
         const indicators = posted(fake)
         expect(indicators).toHaveLength(5)
         const byId = Object.fromEntries(indicators.map((i) => [i.id, i]))
-        for (const id of [
-            'OutProp0001',
-            'NoutProp001',
-            'OutVal00001',
-            'ConsProp001',
-        ]) {
-            expect(byId[id].denominator).toMatch(
-                / \* if\(\[days\] <= 31, 1, 0\)$/
-            )
-            expect(byId[id].denominator).not.toContain('§')
-            expect(byId[id].numerator).not.toContain('§')
-        }
-        expect(byId.Compl000001.numerator).toBe(
+        const outliers = stored(fake, 'outliers')['§DE_OUTLIERS_V3§']
+        expect(byId.OutProp0001.numerator).toBe(
+            `firstNonNull(#{${outliers}}.aggregationType(COUNT), 0)`
+        )
+        expect(byId.OutProp0001.denominator).toBe(
             `#{${DE}}.aggregationType(COUNT)`
         )
-        expect(byId.Compl000001.denominator).toBe(`R{${DS}.EXPECTED_REPORTS}`)
-        // Names are left alone
+        expect(byId.OutVal00001.numerator).toBe(`#{${outliers}}`)
+        const cons = stored(fake, 'consistency')
+        expect(byId.ConsProp001.numerator).toBe(
+            `firstNonNull(#{${cons['§DE_CONS_ALL_V3§']}}, 0)`
+        )
+        expect(byId.ConsProp001.denominator).toBe(
+            `#{${cons['§DE_CONS_ANY_V3§']}}`
+        )
+        expect(byId.Compl000001.numerator).toBe(
+            `firstNonNull(#{${DE}}.aggregationType(COUNT), 0)`
+        )
+        for (const indicator of indicators) {
+            expect(JSON.stringify(indicator)).not.toMatch(
+                /§|subExpression|\[days\]/
+            )
+        }
+        // Names and the threshold objects are left alone
         expect(byId.OutProp0001.name).toBe('Indicator OutProp0001')
+        expect(stored(fake, 'outliers')['§DE_THRESHOLD_V2§']).toBe(
+            'ThrDe000001'
+        )
     })
 
-    it('keeps the any-disaggregation form, guarded, for a disaggregated total', async () => {
+    it('adds the flag predictors to the flag group', async () => {
+        const fake = makeApi()
+        await updateExpressions(fake.api, DE, BASE)
+        const flagIds = (created(fake).predictors || []).map(
+            (predictor) => predictor.id
+        )
+        const flagPut = defined(
+            fake
+                .find('put', 'predictorGroups')
+                .find((call) => call.id === BASE.predictorGroupFlags)
+        )
+        expect(
+            (flagPut.data as { predictors: { id: string }[] }).predictors.map(
+                (member) => member.id
+            )
+        ).toEqual(flagIds)
+    })
+
+    it('adds the reported flag for a disaggregated total', async () => {
         const fake = makeApi('Age and sex')
-        await updateExpressions(fake.api, DE)
-        const completeness = defined(
-            posted(fake).find((i) => i.id === 'Compl000001')
+        await updateExpressions(fake.api, DE, BASE)
+        const reported = stored(fake, 'outliers')['§DE_REPORTED_V3§']
+        expect(reported).toBeTruthy()
+        expect(created(fake).dataElements).toHaveLength(4)
+        const byId = Object.fromEntries(posted(fake).map((i) => [i.id, i]))
+        expect(byId.Compl000001.numerator).toBe(
+            `firstNonNull(#{${reported}}, 0)`
         )
-        expect(completeness.numerator).toBe(
-            `subExpression(if(isNotNull(#{${DE}}), 1, 0))`
-        )
-        expect(completeness.denominator).toBe(
-            `R{${DS}.EXPECTED_REPORTS} * if([days] <= 31, 1, 0)`
-        )
+        expect(byId.OutProp0001.denominator).toBe(`#{${reported}}`)
         expect(stored(fake, 'completeness')['§COMPL_FORM§']).toBe('any')
+        expect(stored(fake, 'completeness')['§DE_REPORTED_V3§']).toBe(reported)
+    })
+
+    it('adds the reported flag for a proxy, and counts the proxy for completeness', async () => {
+        const proxy = `${DE}.Coc00000001`
+        const fake = makeApi('Age and sex', {
+            '§DE_SOURCE§': proxy,
+            '§COMPL_FORM§': 'count',
+            '§EXPR_VERSION§': '2',
+        })
+        await updateExpressions(fake.api, DE, BASE)
+        const reported = stored(fake, 'outliers')['§DE_REPORTED_V3§']
+        const byId = Object.fromEntries(posted(fake).map((i) => [i.id, i]))
+        expect(byId.OutProp0001.denominator).toBe(`#{${reported}}`)
+        expect(byId.Compl000001.numerator).toBe(
+            `firstNonNull(#{${proxy}}.aggregationType(COUNT), 0)`
+        )
     })
 
     it('records the version and the edit time from the server', async () => {
         const fake = makeApi()
-        await updateExpressions(fake.api, DE)
+        await updateExpressions(fake.api, DE, BASE)
         for (const key of ['outliers', 'consistency', 'completeness']) {
-            expect(stored(fake, key)['§EXPR_VERSION§']).toBe('2')
+            expect(stored(fake, key)['§EXPR_VERSION§']).toBe('3')
             expect(stored(fake, key).editedAt).toBe(STAMP)
         }
         expect(stored(fake, 'outliers')['§PERIOD§']).toBe('month')
@@ -192,7 +309,7 @@ describe('updateExpressions', () => {
 describe('updateExpressions: threshold predictor', () => {
     it('adds the minimum history of 6 months to the generator', async () => {
         const fake = makeApi()
-        await updateExpressions(fake.api, DE)
+        await updateExpressions(fake.api, DE, BASE)
         const { generator } = postedPredictor(fake)
         expect(
             generator.expression.startsWith(`if(count(#{${DE}}) >= 6, `)
@@ -204,11 +321,16 @@ describe('updateExpressions: threshold predictor', () => {
 })
 
 describe('isOutdated', () => {
-    it('flags V2 configurations without the current expression version', () => {
+    it('flags 1.0.x and 1.1.0 configurations', () => {
         expect(isOutdated({ outliers: outlierConfig() })).toBe(true)
         expect(
             isOutdated({
                 outliers: { ...outlierConfig(), '§EXPR_VERSION§': '2' },
+            })
+        ).toBe(true)
+        expect(
+            isOutdated({
+                outliers: { ...outlierConfig(), '§EXPR_VERSION§': '3' },
             })
         ).toBe(false)
     })

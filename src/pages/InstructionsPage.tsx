@@ -71,5 +71,30 @@ export const InstructionsPage = () => (
                 )}
             </li>
         </ol>
+        <h3>{i18n.t('After importing')}</h3>
+        <p>
+            {i18n.t(
+                'The metrics come from values that predictors store for each org unit and period: an outlier threshold, and flags for outliers and reporting. Schedule two predictor jobs that run every night, in this order, and finish before analytics:',
+                // The text contains ": ", which i18next reads as a namespace separator
+                { nsSeparator: '-:-' }
+            )}
+        </p>
+        <ol>
+            <li>
+                {i18n.t(
+                    'The threshold group, DQ - Data quality predictors (thresholds), with relative start -365 days'
+                )}
+            </li>
+            <li>
+                {i18n.t(
+                    'The flag group, DQ - Data quality predictors (flags), with relative start -92 days (-183 days for quarterly data sets)'
+                )}
+            </li>
+        </ol>
+        <p>
+            {i18n.t(
+                'To get values for past quarters and years, run the threshold group and then the flag group for past periods, one year at a time, outside working hours.'
+            )}
+        </p>
     </Panel>
 )

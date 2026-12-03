@@ -8,7 +8,7 @@ const config = {
     minDHIS2Version: '2.41',
 
     author: {
-        name: 'HISP Centre',
+        name: 'HISP Centre - University of Oslo',
         email: 'dev@dhis2.org',
         url: 'https://dhis2.org',
     },

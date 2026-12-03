@@ -4,7 +4,11 @@
 // metadata.
 import i18n from '@dhis2/d2-i18n'
 import type { D2Api } from './api'
-import type { CompletenessForm, PeriodProfile } from './templates'
+import type {
+    CompletenessForm,
+    OutlierVariant,
+    PeriodProfile,
+} from './templates'
 import {
     COMPLETENESS_TEXT,
     EXPR_VERSION,
@@ -76,6 +80,13 @@ const percentIndicatorTypeId = async (
         }
     )
     const indicatorTypes = data.indicatorTypes
+    if (indicatorTypes.length === 0) {
+        throw new Error(
+            i18n.t(
+                'No indicator type with factor 100 found. The percentage indicators need one (for example "Per cent"). Create it in the Maintenance app and try again.'
+            )
+        )
+    }
     if (indicatorTypes.length > 1) {
         onWarning(
             'Duplicate percentage indicator types found. Using the first match.'
@@ -105,9 +116,9 @@ const numberIndicatorTypeId = async (
     const indicatorTypes = data.indicatorTypes
     if (indicatorTypes.length === 0) {
         throw new Error(
-            'No indicator type with factor 1 found. The outlier values ' +
-                'indicator needs one (e.g. "Number"); create it in the ' +
-                'Maintenance app and try again.'
+            i18n.t(
+                'No indicator type with factor 1 found. The outlier values indicator needs one (for example "Number"). Create it in the Maintenance app and try again.'
+            )
         )
     }
     if (indicatorTypes.length > 1) {
@@ -125,7 +136,10 @@ const numberIndicatorTypeId = async (
 }
 
 /** Restrict visibility to the app's admin user group. */
-const shareMetadata = (metadata: MetadataBundle, groupId: string): void => {
+export const shareMetadata = (
+    metadata: MetadataBundle,
+    groupId: string
+): void => {
     for (const objects of Object.values(metadata)) {
         for (const object of objects) {
             object.sharing = {
@@ -188,6 +202,9 @@ export type OutlierMethod = 'modZ' | 'sd'
 
 interface ConfigureInputs {
     dataElement: NamedRef // may be a data element or a data element operand
+    // 'total' for the total of a disaggregated data element (stores the
+    // "reported" flag)
+    variant: OutlierVariant
     dataSet: NamedRef
     // the data set's period type, and the windows that go with it
     periodType: string
@@ -250,11 +267,20 @@ const configureOutlierMetadata = (
         '§IN_OUTLIER_PROP_V2§': false,
         '§IN_NOUTLIER_PROP_V2§': false,
         '§IN_OUTLIER_VAL_V2§': false,
+        '§DE_OUTLIERS_V3§': false,
+        '§PD_OUTLIERS_V3§': false,
+        ...(inputs.variant === 'total'
+            ? { '§DE_REPORTED_V3§': false, '§PD_REPORTED_V3§': false }
+            : {}),
     }
     return buildFromTemplate(api, {
-        template: templateHybridOutlier(inputs.profile, inputs.periodType),
+        template: templateHybridOutlier(
+            inputs.profile,
+            inputs.periodType,
+            inputs.variant
+        ),
         config,
-        uidCount: 5,
+        uidCount: 9,
         userGroupId: inputs.userGroupId,
     })
 }
@@ -269,23 +295,37 @@ const configureConsistencyMetadata = (
         '§SHORTNAME§': truncated(inputs.dataElement.shortName, 28),
         '§DE_SOURCE§': inputs.dataElement.id,
         '§IN_TYPE§': ids.inTypeId,
+        '§COC_DEFAULT§': ids.cocDefaultId,
+        '§OU_LEVEL§': inputs.ouLevelId,
         ...periodText(inputs),
         '§IN_CONS_PROP_V2§': false,
+        '§DE_CONS_ALL_V3§': false,
+        '§PD_CONS_ALL_V3§': false,
+        '§DE_CONS_ANY_V3§': false,
+        '§PD_CONS_ANY_V3§': false,
     }
     return buildFromTemplate(api, {
-        template: templateHybridConsistency(inputs.profile),
+        template: templateHybridConsistency(inputs.profile, inputs.periodType),
         config,
-        uidCount: 1,
+        uidCount: 5,
         userGroupId: inputs.userGroupId,
     })
 }
 
 const configureCompletenessMetadata = (
     api: D2Api,
-    inputs: ConfigureInputs & { form: CompletenessForm },
+    inputs: ConfigureInputs & {
+        form: CompletenessForm
+        // the outlier check's "reported" flag, for the 'any' form
+        reportedId?: string
+    },
     inTypeId: string
 ): Promise<CheckImport> => {
     const config: PlaceholderConfig = {
+        // Set first: an empty value would get a new UID
+        ...(inputs.form === 'any'
+            ? { '§DE_REPORTED_V3§': inputs.reportedId as string }
+            : {}),
         '§NAME§': inputs.dataElement.name,
         '§SHORTNAME§': truncated(inputs.dataElement.shortName, 30),
         '§NAME_DS§': inputs.dataSet.name,
@@ -297,7 +337,7 @@ const configureCompletenessMetadata = (
         '§IN_COMPL_V2§': false,
     }
     return buildFromTemplate(api, {
-        template: templateHybridCompleteness(inputs.profile, inputs.form),
+        template: templateHybridCompleteness(inputs.form),
         config,
         uidCount: 1,
         userGroupId: inputs.userGroupId,
@@ -410,6 +450,37 @@ const fetchNamedRef = async (api: D2Api, id: string): Promise<NamedRef> => {
 }
 
 /**
+ * The proxy disaggregation as an operand. DHIS2 lists no operand for a
+ * category option combination that is linked to the category combination
+ * but is not a valid combination of its categories (left behind when the
+ * categories changed). Refuse it with a reason instead of failing later.
+ */
+const fetchProxyOperand = async (
+    api: D2Api,
+    operandId: string
+): Promise<NamedRef> => {
+    const result = await api.get<{ dataElementOperands: NamedRef[] }>(
+        'dataElementOperands',
+        { filter: `id:eq:${operandId}`, fields: 'name,shortName,id' }
+    )
+    const [operand] = result.dataElementOperands as (NamedRef | undefined)[]
+    if (operand) {
+        return operand
+    }
+    const cocId = operandId.split('.')[1]
+    const coc = await api.get<Partial<NamedRef>>(
+        `categoryOptionCombos/${cocId}`,
+        { fields: 'name' }
+    )
+    throw new Error(
+        i18n.t(
+            'The disaggregation {{- name}} ({{id}}) is not a valid combination of the categories of this data element. Choose another disaggregation, or repair the category combination first (data integrity checks in the Data Administration app).',
+            { name: coc?.name || '', id: cocId }
+        )
+    )
+}
+
+/**
  * Build all three metadata bundles for the selected configuration and
  * check for conflicts. This is the "Preview" action.
  */
@@ -434,18 +505,31 @@ export const buildPendingImport = async (
         )
     }
 
-    // Data sets with an attribute combination store values, and therefore
-    // outlier thresholds, per attribute option. The outlier metrics add the
-    // options' values and thresholds together.
+    // Data sets with an attribute combination store values, thresholds
+    // and flags per attribute option. Expected reports exist only where
+    // the options are assigned to the org unit.
     const attributeCombo = dataSet.categoryCombo?.name
     if (attributeCombo && attributeCombo !== 'default') {
         onWarning(
             i18n.t(
-                'The data set has the attribute combination {{- combo}}. Outlier thresholds are calculated for each attribute option and added up. If an option stops reporting or reports irregularly, outliers in the total can be missed for up to {{window}}. View the outlier indicators by attribute option to see them.',
-                {
-                    combo: attributeCombo,
-                    window: profile.text['§THRESHOLD_WINDOW§'],
-                }
+                'The data set has the attribute combination {{- combo}}. Thresholds and flags are calculated for each attribute option. Completeness can be above 100 % where data are entered for an option that is not assigned to the org unit.',
+                { combo: attributeCombo }
+            )
+        )
+    }
+
+    // Analytics shows a data element with aggregation levels from the
+    // values stored at each level only; the predictors add up all values
+    // below the configured level. The indicators then mix the two.
+    const [sourceDeId] = request.deSourceId.split('.')
+    const { aggregationLevels } = await api.get<{
+        aggregationLevels?: number[]
+    }>(`dataElements/${sourceDeId}`, { fields: 'aggregationLevels' })
+    if (aggregationLevels?.length) {
+        onWarning(
+            i18n.t(
+                'The data element has aggregation levels ({{levels}}). The tool does not support them: the predictors add up the values of all org units below the chosen level, but analytics shows the data element from the values stored at each level. The indicators can then be wrong, or blank above the chosen level.',
+                { levels: aggregationLevels.join(', '), nsSeparator: '-:-' }
             )
         )
     }
@@ -454,7 +538,12 @@ export const buildPendingImport = async (
     const inTypeNumberId = await numberIndicatorTypeId(api, onWarning)
     const cocId = await defaultCocId(api, onWarning)
 
+    // The total of a disaggregated data element: "any disaggregation" or
+    // "one disaggregation as proxy".
+    const variant: OutlierVariant =
+        request.completenessApproach === 'standard' ? 'plain' : 'total'
     const inputs: ConfigureInputs = {
+        variant,
         dataElement,
         dataSet,
         periodType: dataSet.periodType,
@@ -470,14 +559,14 @@ export const buildPendingImport = async (
     const consistency = await configureConsistencyMetadata(api, inputs, ids)
 
     // At most one value per facility and period (no disaggregation, one
-    // disaggregation, or a proxy): count values. "Any disaggregation" needs
-    // the subExpression form (see CompletenessForm in templates.ts).
+    // disaggregation, or a proxy): count values. "Any disaggregation" sums
+    // the outlier check's "reported" flag (see CompletenessForm).
     const form: CompletenessForm =
         request.completenessApproach === 'anyValue' ? 'any' : 'count'
     let completeness
     if (request.completenessApproach === 'proxy') {
         // Use one specific disaggregation (operand) as proxy for the whole DE
-        const proxyOperand = await fetchNamedRef(
+        const proxyOperand = await fetchProxyOperand(
             api,
             request.proxyOperandId as string
         )
@@ -489,7 +578,11 @@ export const buildPendingImport = async (
     } else {
         completeness = await configureCompletenessMetadata(
             api,
-            { ...inputs, form },
+            {
+                ...inputs,
+                form,
+                reportedId: outlier.config['§DE_REPORTED_V3§'] as string,
+            },
             inTypeId
         )
     }

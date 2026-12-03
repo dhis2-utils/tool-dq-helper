@@ -175,6 +175,8 @@ export const assembleOverview = async (api: D2Api): Promise<OverviewData> => {
                     if (
                         typeof referencedId === 'string' &&
                         referencedId &&
+                        // The "reported" flag is in two configurations
+                        !missing.some((item) => item.id === referencedId) &&
                         existingByKind[kind] !== null &&
                         !(existingByKind[kind] as Set<string>).has(referencedId)
                     ) {

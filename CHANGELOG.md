@@ -2,7 +2,110 @@
 
 All notable changes to this project will be documented in this file.
 
-## 1.1.0 — 2026-11-26
+## [1.2.0] - 2026-11-30
+
+### Upgrading
+
+- On the Configuration tab, click **Update configuration** on each card.
+- Schedule the flags job after the thresholds job, before analytics.
+- Past periods have no flags until you run the threshold group and then the
+  flags group for them, one year at a time, outside working hours.
+- **DHIS2 2.43.** In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors (a predictor
+  group, a scheduler job, or a list of predictors) stops after the first
+  predictor that writes values: the later ones fail with `could not
+initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
+  while the job ends as completed. 2.41 and 2.42 are not affected. On 2.43,
+  schedule one predictor per job in a queue; the user docs explain this and
+  how to check a job. [Jira issue to be added]
+
+### Added
+
+- New predictor group **DQ - Data quality predictors (flags)**. The tool
+  creates it when it opens on an existing install.
+- **Removal with metadata** now renames the data elements that DHIS2 does not
+  delete (stored values or their change log, E4030) to
+  `DQ - (removed) <name> [<UID>]` and removes them from the tool's group, so
+  the same data element can be configured again. The message lists the new
+  names. The user docs explain how to delete them later. A data element that
+  DHIS2 refuses to delete for another reason, for example because an
+  indicator uses it, is not renamed, and the message gives the reason.
+- When removal keeps the completeness indicator, the predictor of the
+  "reported" flag that it reads stays in the predictor groups, so the
+  scheduled job continues to update the flag.
+- The preview warns when the data element has aggregation levels. The
+  metrics do not support them: the predictors add up all values below the
+  chosen level, while analytics shows each level from its own values.
+
+### Changed
+
+- **Stored flags ("v1.5").** The predictors now store, for each facility and
+  period, the outlier value, whether the facility reported in all and in any
+  of the last 12 months (4 quarters), and, for the total of a disaggregated
+  data element, whether the facility reported. The indicators count or sum
+  these flags, so all five metrics are correct in quarters, six-month periods
+  and years. The `subExpression()` indicators and the period guard of 1.1.0
+  are gone.
+- A configuration now has 4 predictors, 4 data elements and 5 indicators
+  (5, 5 and 5 for a total of a disaggregated data element). The flag data
+  elements are not in any data set and never store zeros.
+- Two predictor jobs before analytics: the thresholds group (relative start
+  -365 days), then the new flags group **DQ - Data quality predictors
+  (flags)** (relative start -92 days, -183 days for quarterly data sets).
+- Values in the period type of the data set differ from 1.1.0: consistency
+  has no history check (new facilities count as not consistent), outliers
+  (%) and excluding outliers (%) include values without a threshold, and the
+  indicators show 0 % instead of no value where values were reported but
+  nothing is stored. Completeness shows 0 % instead of no value where
+  reports were expected but nothing was reported. Thresholds and outliers are calculated per attribute
+  option.
+- **Update configuration** (was **Update expressions**) on the Configuration
+  tab now also updates 1.1.0 configurations: it adds the flag predictors and
+  data elements and rewrites the indicators in place. Indicator names and
+  UIDs, and the threshold objects, are kept. The marker is now **Outdated
+  configuration**.
+- The preview explains the predictor jobs and how to fill in past periods.
+  The attribute combination warning describes the new behaviour.
+- User documentation: stored flags, scheduling, filling in past periods,
+  differences from 1.1.0, limits, updating 1.x configurations, and adopting
+  the objects of configurations from before 1.0. `docs/hybrid-templates.md`
+  describes the new design.
+- User documentation, limits: no breakdown by the source data element's categories, a
+  different schedule for each predictor job on DHIS2 v43, moved or closed
+  facilities, stored zeros, data outside the data set's org units,
+  aggregation levels and rounding.
+
+### Fixed
+
+- The preview no longer crashes on an instance without a percentage (factor 100) indicator type; it says which indicator type is missing.
+- The preview no longer crashes when the proxy disaggregation is not a
+  valid combination of the data element's categories (a combination left
+  behind after the categories changed). It names the combination and
+  refuses it.
+- The description of the counted completeness indicator no longer says that
+  each value counts once per organisation unit and period. It counts stored
+  values, so values in several disaggregations or above the configured level
+  count more than once. The user docs explain when this happens.
+
+### Security
+
+- Dependencies updated: `@dhis2/cli-app-scripts` 12.11.9, `@dhis2/ui` 10.22, `@dhis2/app-runtime`
+  3.17.6, `react-router-dom` 7.18.7 (fixes a high-severity advisory in react-router), vite 7.3.8.
+- pnpm overrides for patched versions of `form-data` 2.x, `qs` 6.x and `loader-utils` 1.x, used by
+  the build tooling.
+- `pnpm audit`: 127 advisories before, 57 after. All remaining ones are in the build tooling of
+  `@dhis2/cli-app-scripts` and need major updates there, except one moderate i18next advisory
+  through `@dhis2/d2-i18n`, which pins i18next 10 in its newest release.
+
+## [1.1.0] - 2026-11-29
+
+### Upgrading
+
+- Existing configurations keep working, and the tool can still edit and
+  remove them. The Configuration tab marks them **Expressions outdated**;
+  click **Update expressions** to get the new expressions.
+- After the update, quarterly and yearly charts of these indicators
+  change: completeness shows the correct value, the other indicators show
+  no value. Tell the users of such charts and dashboards.
 
 ### Added
 
@@ -45,16 +148,18 @@ All notable changes to this project will be documented in this file.
 - Linting and formatting use Ultracite (Oxlint and Oxfmt) over the DHIS2
   house style, following reference-tool-conventions.
 
-### Notes for upgrading from 1.0.x
+## [1.0.1] - 2026-09-15
 
-- Existing configurations keep working, and the tool can still edit and
-  remove them. The Configuration tab marks them **Expressions outdated**;
-  click **Update expressions** to get the new expressions.
-- After the update, quarterly and yearly charts of these indicators
-  change: completeness shows the correct value, the other indicators show
-  no value. Tell the users of such charts and dashboards.
+### Upgrading
 
-## 1.0.1 — 2026-09-15
+- Existing configurations are unaffected: the new indicator is only added
+  to configurations created from 1.0.1 onwards. To add it to a
+  configuration created with 1.0.0, remove and re-create that
+  configuration, or add the indicator by hand (its expressions are in
+  `docs/hybrid-templates.md`).
+- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
+  live pivot table on a real database, where the new indicator reproduced
+  the previous values exactly (41 of 41 displayed cells, unchanged totals).
 
 ### Added
 
@@ -70,18 +175,13 @@ All notable changes to this project will be documented in this file.
   are reported as-is rather than multiplied by 100. Preview reports a clear
   error if the instance has none.
 
-### Notes for upgrading from 1.0.0
+## [1.0.0] - 2026-08-17
 
-- Existing configurations are unaffected: the new indicator is only added
-  to configurations created from 1.0.1 onwards. To add it to a
-  configuration created with 1.0.0, remove and re-create that
-  configuration, or add the indicator by hand (its expressions are in
-  `docs/hybrid-templates.md`).
-- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
-  live pivot table on a real database, where the new indicator reproduced
-  the previous values exactly (41 of 41 displayed cells, unchanged totals).
+### Added
 
-## 1.0.0 — 2026-08-17
+- i18n support (all UI strings translatable via the standard platform workflow).
+- End-to-end test suite at `tests/e2e/lifecycle.sh` (parameterized by instance URL; frame-aware for 2.42+).
+- Unit tests for the domain logic (`pnpm test`, Jest): template substitution and truncation quirks, conflict detection (incl. comma names), import step sequencing and group splitting, all deletion safety gates (incl. the app-edit timezone case), and threshold editing.
 
 ### Changed
 
@@ -125,9 +225,3 @@ All notable changes to this project will be documented in this file.
 - The pre-import conflict check now also works for metadata names containing commas.
 - Names containing `<`, `&` etc. are no longer HTML-escaped in dialogs and notifications.
 - Deleting metadata after an in-app threshold edit now works in every timezone: the edit timestamp is taken from the DHIS2 server rather than the browser clock (DHIS2 returns zone-less dates, so client timestamps skewed the safety check by the timezone offset).
-
-### Added
-
-- i18n support (all UI strings translatable via the standard platform workflow).
-- End-to-end test suite at `tests/e2e/lifecycle.sh` (parameterized by instance URL; frame-aware for 2.42+).
-- Unit tests for the domain logic (`pnpm test`, Jest): template substitution and truncation quirks, conflict detection (incl. comma names), import step sequencing and group splitting, all deletion safety gates (incl. the app-edit timezone case), and threshold editing.

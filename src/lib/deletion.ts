@@ -4,7 +4,7 @@
 import type { D2Api } from './api'
 import { errorMessage } from './api'
 import { editTimes } from './edits'
-import { removeFromGroup } from './importer'
+import { addToGroup, removeFromGroup } from './importer'
 import {
     CHECK_TYPES,
     labelMapsByCheck,
@@ -14,6 +14,7 @@ import {
     labelForPlaceholder,
     templateToRegex,
 } from './labels'
+import { updateObjects } from './threshold'
 import type {
     BaseConfig,
     CheckType,
@@ -39,6 +40,8 @@ interface CheckEvaluation {
     candidates: Candidate[]
     deleted?: boolean
     deleteError?: string
+    // Data elements DHIS2 would not delete, renamed (new names)
+    renamed?: string[]
 }
 
 const ENDPOINT_BY_KIND: Record<MetadataKind, string> = {
@@ -142,7 +145,8 @@ const fetchOwnedIds = async (
         config.predictorGroupThreshold,
         config.predictorGroupAnalysis,
         config.predictorGroupConsistency,
-    ].filter(Boolean)
+        config.predictorGroupFlags,
+    ].filter(Boolean) as string[]
     const uniquePredictorGroupIds = [...new Set(predictorGroupIds)]
     const pdGroups = await Promise.all(
         uniquePredictorGroupIds.map((groupId) =>
@@ -353,10 +357,192 @@ const evaluateCheckForDeletion = async (
     return { ok: true, failures: [], candidates }
 }
 
+/** Name prefix for data elements that removal could not delete. */
+export const REMOVED_PREFIX = 'DQ - (removed) '
+const NAME_MAX = 230
+const SHORT_NAME_MAX = 50
+
+/**
+ * The new name and short name of a data element that removal could not
+ * delete. The UID keeps both unique, also when the same data element is
+ * configured and removed again; the old text is cut to fit the limits.
+ */
+export const removedNames = (object: {
+    id: string
+    name: string
+    shortName?: string
+}): { name: string; shortName: string } => {
+    const rest = object.name.startsWith('DQ - ')
+        ? object.name.slice('DQ - '.length)
+        : object.name
+    const suffix = ` [${object.id}]`
+    const name =
+        REMOVED_PREFIX +
+        rest.slice(0, NAME_MAX - REMOVED_PREFIX.length - suffix.length) +
+        suffix
+    const shortName = `removed ${object.id} ${object.shortName || ''}`
+        .trim()
+        .slice(0, SHORT_NAME_MAX)
+    return { name, shortName }
+}
+
+interface ImportErrorDetails {
+    details?: {
+        response?: {
+            typeReports?: {
+                objectReports?: { errorReports?: { message?: string }[] }[]
+            }[]
+        }
+    }
+}
+
+/** The error report messages of a refused metadata import. */
+const refusalMessages = (error: unknown): string[] => {
+    const typeReports =
+        (error as ImportErrorDetails)?.details?.response?.typeReports || []
+    const messages = typeReports
+        .flatMap((typeReport) => typeReport.objectReports || [])
+        .flatMap((objectReport) => objectReport.errorReports || [])
+        .map((report) => report.message || '')
+        .filter(Boolean)
+    return messages.length > 0 ? messages : [errorMessage(error)]
+}
+
+/**
+ * True when DHIS2 refused a delete because of stored values. DHIS2 uses
+ * E4030 for every refused delete and names the blocking object in the
+ * message: "... associated with another object: DataValueChangelog"
+ * for stored values, "...: Indicator (name)" for an indicator that
+ * uses the data element.
+ */
+export const refusedForStoredValues = (error: unknown): boolean =>
+    refusalMessages(error).some((message) =>
+        message.includes('associated with another object: DataValue')
+    )
+
+interface DeleteOrRenameResult {
+    // New names of the data elements that were renamed
+    renamed: string[]
+    // One message for each data element that was neither deleted nor renamed
+    failed: string[]
+}
+
+/**
+ * Delete data elements one by one. DHIS2 refuses to delete a data element
+ * that has stored values or a change log of them, which is the case for
+ * every flag after the predictors have run. Such data elements are
+ * renamed instead, so that the source data element can be configured
+ * again; the caller has already removed them from the app's groups. A
+ * data element that DHIS2 refuses to delete for another reason (for
+ * example, an indicator uses it) is left as it is and reported.
+ */
+const deleteOrRenameDataElements = async (
+    api: D2Api,
+    ids: string[]
+): Promise<DeleteOrRenameResult> => {
+    const kept: string[] = []
+    const failed: string[] = []
+    for (const id of ids) {
+        try {
+            // oxlint-disable-next-line no-await-in-loop -- one data element at a time, so one refusal does not block the others
+            await api.post(
+                'metadata',
+                { dataElements: [{ id }] },
+                { importStrategy: 'DELETE', atomicMode: 'ALL' }
+            )
+        } catch (error) {
+            if (refusedForStoredValues(error)) {
+                kept.push(id)
+            } else {
+                failed.push(`${id}: ${refusalMessages(error).join('; ')}`)
+            }
+        }
+    }
+    if (kept.length === 0) {
+        return { renamed: [], failed }
+    }
+    const renamed: string[] = []
+    await updateObjects(api, {
+        endpoint: 'dataElements',
+        ids: kept,
+        mutate: (object) => {
+            const names = removedNames(object)
+            object.name = names.name
+            object.shortName = names.shortName
+            renamed.push(names.name)
+        },
+    })
+    return { renamed, failed }
+}
+
 const configIds = (config: PlaceholderConfig, keys: string[]): string[] =>
     keys
         .map((key) => config[key])
         .filter((value): value is string => Boolean(value))
+
+/**
+ * The outlier check's "reported" flag (data element and predictor), when
+ * the completeness indicator reads it ("Total, any disaggregation").
+ */
+const sharedFlagIds = (
+    request: DeleteRequest,
+    entries: FoundEntries
+): string[] => {
+    const completeness = entries.completenessEntry
+        ? Object.values(entries.completenessEntry)[0]
+        : undefined
+    const outlier = entries.outlierEntry?.[request.deId]
+    if (!completeness?.['§DE_REPORTED_V3§'] || !outlier) {
+        return []
+    }
+    return configIds(outlier, ['§DE_REPORTED_V3§', '§PD_REPORTED_V3§'])
+}
+
+/**
+ * When the completeness indicator stays, the "reported" flag that it
+ * reads stays too. Put the flag's predictor back in the predictor groups
+ * that the group cleanup took it out of, so that the scheduled jobs keep
+ * updating the flag.
+ */
+const restoreKeptFlagPredictor = async (
+    api: D2Api,
+    removal: {
+        request: DeleteRequest
+        entries: FoundEntries
+        perCheckResults: CheckResults
+    }
+): Promise<void> => {
+    const { request, entries, perCheckResults } = removal
+    const completeness = perCheckResults.completeness
+    const outlier = entries.outlierEntry?.[request.deId]
+    if (
+        sharedFlagIds(request, entries).length === 0 ||
+        !outlier ||
+        !perCheckResults.outliers?.ok ||
+        !completeness ||
+        completeness.deleted
+    ) {
+        return
+    }
+    const members = configIds(outlier, ['§PD_REPORTED_V3§']).map((id) => ({
+        id,
+    }))
+    const groupIds = [
+        request.baseConfig.predictorGroup,
+        request.baseConfig.predictorGroupFlags,
+    ].filter((groupId): groupId is string => Boolean(groupId))
+    if (members.length === 0) {
+        return
+    }
+    for (const groupId of groupIds) {
+        // oxlint-disable-next-line no-await-in-loop -- two groups, one after the other
+        await addToGroup(api, {
+            groupKind: 'predictorGroups',
+            groupId,
+            members,
+        })
+    }
+}
 
 export interface DeleteOutcome {
     message: string
@@ -469,19 +655,23 @@ const removeGroupMemberships = async (
 
     if (outlierEntry) {
         const config = outlierEntry[deId]
-        const pdIds = configIds(config, [
-            '§PD_NOUTLIER_COUNT§',
-            '§PD_NOUTLIER_VAL§',
-            '§PD_OUTLIER_COUNT§',
-            '§PD_OUTLIER_VAL§',
-            '§PD_THRESHOLD§',
-            '§PD_THRESHOLD_V2§',
-        ])
         const thresholdPdIds = configIds(config, [
             '§PD_THRESHOLD§',
             '§PD_THRESHOLD_V2§',
         ])
-        const analysisPdIds = pdIds.filter((id) => !thresholdPdIds.includes(id))
+        // Before 1.0: the comparison predictors, in the analysis group
+        const analysisPdIds = configIds(config, [
+            '§PD_NOUTLIER_COUNT§',
+            '§PD_NOUTLIER_VAL§',
+            '§PD_OUTLIER_COUNT§',
+            '§PD_OUTLIER_VAL§',
+        ])
+        // From 1.2: the flag predictors, in the flags group
+        const flagPdIds = configIds(config, [
+            '§PD_OUTLIERS_V3§',
+            '§PD_REPORTED_V3§',
+        ])
+        const pdIds = [...analysisPdIds, ...thresholdPdIds, ...flagPdIds]
 
         await removeIfAny(
             'dataElementGroups',
@@ -493,6 +683,8 @@ const removeGroupMemberships = async (
                 '§DE_OUTLIER_VAL§',
                 '§DE_THRESHOLD§',
                 '§DE_THRESHOLD_V2§',
+                '§DE_OUTLIERS_V3§',
+                '§DE_REPORTED_V3§',
             ])
         )
         await removeIfAny(
@@ -517,16 +709,35 @@ const removeGroupMemberships = async (
             baseConfig.predictorGroupAnalysis,
             analysisPdIds
         )
+        await removeIfAny(
+            'predictorGroups',
+            baseConfig.predictorGroupFlags || '',
+            flagPdIds
+        )
     }
 
     if (consistencyEntry) {
         const config = consistencyEntry[deId]
-        const pdIds = configIds(config, ['§PD_CONS_ALL§', '§PD_CONS_ANY§'])
+        // Before 1.0: in the consistency group. From 1.2: in the flags group.
+        const legacyPdIds = configIds(config, [
+            '§PD_CONS_ALL§',
+            '§PD_CONS_ANY§',
+        ])
+        const flagPdIds = configIds(config, [
+            '§PD_CONS_ALL_V3§',
+            '§PD_CONS_ANY_V3§',
+        ])
+        const pdIds = [...legacyPdIds, ...flagPdIds]
 
         await removeIfAny(
             'dataElementGroups',
             baseConfig.dataElementGroup,
-            configIds(config, ['§DE_CONS_ALL§', '§DE_CONS_ANY§'])
+            configIds(config, [
+                '§DE_CONS_ALL§',
+                '§DE_CONS_ANY§',
+                '§DE_CONS_ALL_V3§',
+                '§DE_CONS_ANY_V3§',
+            ])
         )
         await removeIfAny(
             'indicatorGroups',
@@ -537,7 +748,12 @@ const removeGroupMemberships = async (
         await removeIfAny(
             'predictorGroups',
             baseConfig.predictorGroupConsistency,
-            pdIds
+            legacyPdIds
+        )
+        await removeIfAny(
+            'predictorGroups',
+            baseConfig.predictorGroupFlags || '',
+            flagPdIds
         )
     }
 
@@ -558,7 +774,10 @@ const removeGroupMemberships = async (
  */
 const deleteCheckedMetadata = async (
     api: D2Api,
-    perCheckResults: CheckResults
+    perCheckResults: CheckResults,
+    // Outlier-check objects that the completeness indicator reads (the
+    // "reported" flag of "any disaggregation")
+    sharedIds: string[]
 ): Promise<void> => {
     // Real delete per check where all gates passed. Delete in dependency
     // order: indicators first (leaf objects), then predictors (reference
@@ -569,18 +788,32 @@ const deleteCheckedMetadata = async (
         'predictor',
         'dataElement',
     ]
-    for (const checkType of CHECK_TYPES) {
+    // Completeness first: its indicator can read the outlier check's
+    // "reported" flag. If that indicator stays (gates failed or delete
+    // failed), the flag stays too, so the indicator keeps working.
+    const checkOrder: CheckType[] = ['completeness', 'consistency', 'outliers']
+    for (const checkType of checkOrder) {
         const result = perCheckResults[checkType]
         if (!result || !result.ok) {
             continue
         }
+        const completeness = perCheckResults.completeness
+        const keepShared =
+            checkType === 'outliers' &&
+            completeness !== undefined &&
+            !completeness.deleted
+        const candidates = keepShared
+            ? result.candidates.filter(
+                  (candidate) => !sharedIds.includes(candidate.id)
+              )
+            : result.candidates
         let deleteFailed = false
         let deleteFailReason = ''
         for (const kind of deleteOrder) {
             if (deleteFailed) {
                 break
             }
-            const idsForKind = result.candidates
+            const idsForKind = candidates
                 .filter((candidate) => candidate.kind === kind)
                 .map((candidate) => ({ id: candidate.id }))
             if (idsForKind.length === 0) {
@@ -594,8 +827,27 @@ const deleteCheckedMetadata = async (
                     { importStrategy: 'DELETE', atomicMode: 'ALL' }
                 )
             } catch (deleteError) {
+                if (kind === 'dataElement') {
+                    try {
+                        // oxlint-disable-next-line no-await-in-loop -- see above
+                        const outcome = await deleteOrRenameDataElements(
+                            api,
+                            idsForKind.map((item) => item.id)
+                        )
+                        result.renamed = outcome.renamed
+                        if (outcome.failed.length === 0) {
+                            continue
+                        }
+                        deleteFailReason =
+                            kind + 's: ' + outcome.failed.join('; ')
+                    } catch (renameError) {
+                        deleteFailReason =
+                            kind + 's: ' + errorMessage(renameError)
+                    }
+                } else {
+                    deleteFailReason = kind + 's: ' + errorMessage(deleteError)
+                }
                 deleteFailed = true
-                deleteFailReason = kind + 's: ' + errorMessage(deleteError)
             }
         }
         result.deleted = !deleteFailed
@@ -615,12 +867,21 @@ const summarise = (perCheckResults: CheckResults): DeleteOutcome => {
             continue
         }
         const label = checkTypeLabel(checkType)
-        if (result.deleted) {
+        if (result.deleted && result.renamed && result.renamed.length > 0) {
+            hasWarnings = true
+            summaryParts.push(
+                `${label} metadata: deleted, except ${result.renamed.length} data element(s) with stored values, renamed to: ${result.renamed.map((name) => `'${name}'`).join(', ')}.`
+            )
+        } else if (result.deleted) {
             summaryParts.push(`${label} metadata: deleted.`)
         } else if (result.deleteError) {
             hasWarnings = true
+            const renamedNote =
+                result.renamed && result.renamed.length > 0
+                    ? ` ${result.renamed.length} data element(s) with stored values were renamed to: ${result.renamed.map((name) => `'${name}'`).join(', ')}.`
+                    : ''
             summaryParts.push(
-                `${label} metadata: delete failed (${result.deleteError}).`
+                `${label} metadata: delete failed (${result.deleteError}).${renamedNote}`
             )
         } else {
             hasWarnings = true
@@ -700,10 +961,12 @@ export const deleteConfiguration = async (
         }
     }
 
-    await deleteCheckedMetadata(api, perCheckResults)
-
-    // Dev inspection — full per-check detail on the browser console
-    console.log('perCheckResults:', perCheckResults)
+    await deleteCheckedMetadata(
+        api,
+        perCheckResults,
+        sharedFlagIds(request, entries)
+    )
+    await restoreKeptFlagPredictor(api, { request, entries, perCheckResults })
 
     return summarise(perCheckResults)
 }

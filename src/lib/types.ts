@@ -15,6 +15,9 @@ export interface BaseConfig {
     predictorGroupThreshold: string
     predictorGroupAnalysis: string
     predictorGroupConsistency: string
+    // Flag predictors (outliers, reported, consistency), from 1.2; run after
+    // the threshold group. Created by migrateBaseConfig on older installs.
+    predictorGroupFlags?: string
     // Legacy key (typo) migrated by migrateBaseConfig
     predictorGroupTreshold?: string
 }
@@ -47,6 +50,7 @@ export interface MetadataObject {
         displayDescription?: string
         [key: string]: unknown
     }
+    output?: { id: string }
     sharing?: unknown
     [key: string]: unknown
 }
