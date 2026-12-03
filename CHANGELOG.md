@@ -32,6 +32,9 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
 - When removal keeps the completeness indicator, the predictor of the
   "reported" flag that it reads stays in the predictor groups, so the
   scheduled job continues to update the flag.
+- The preview warns when the data element has aggregation levels. The
+  metrics do not support them: the predictors add up all values below the
+  chosen level, while analytics shows each level from its own values.
 
 ### Changed
 
@@ -65,6 +68,11 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   differences from 1.1.0, limits, updating 1.x configurations, and adopting
   the objects of configurations from before 1.0. `docs/hybrid-templates.md`
   describes the new design.
+- User documentation, limits: blank completeness where nothing was
+  reported, no breakdown by the source data element's categories, a
+  different schedule for each predictor job on DHIS2 v43, moved or closed
+  facilities, stored zeros, data outside the data set's org units,
+  aggregation levels and rounding.
 
 ### Fixed
 

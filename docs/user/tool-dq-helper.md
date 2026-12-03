@@ -88,6 +88,10 @@ All five indicators are correct in the period type of the data set and in longer
 
 The indicators show 0 % when a facility reported but nothing is stored in the numerator, for example a month without outliers.
 
+Completeness is different: where a facility was expected to report but reported nothing, completeness is blank, not 0 %. In pivot tables and maps, turn on the option to show empty rows, or these facilities are hidden.
+
+You cannot break the indicators down by the categories of the source data element, for example by age group. The stored flags have no disaggregation, so most indicators return nothing for each category option, and **Excluding outliers (%)** shows 100 %. To monitor one disaggregation, configure that disaggregation on its own.
+
 The tool adds every object to its own metadata groups, so that it can find them again when you edit or remove a configuration.
 
 ![The Add new tab, before you choose a data set](resources/images/tool-dq-helper/add-new-empty.png)
@@ -178,7 +182,8 @@ On these versions, run one predictor in each job. A job with one predictor alway
 1. Open the **Scheduler** app.
 2. For each predictor in the group **DQ - Data quality predictors (thresholds)**, add a job of type **Predictor** with only that predictor. Set the relative start to -365 days and the relative end to 0.
 3. For each predictor in the group **DQ - Data quality predictors (flags)**, add a job of type **Predictor** with only that predictor. Set the relative start to -92 days, or -183 days for quarterly data sets.
-4. Put all the jobs in one job queue: the threshold jobs first, then the flag jobs, then the analytics table update.
+4. Give each job a different schedule. DHIS2 does not accept a second **Predictor** job with the same schedule (error E7000).
+5. Put all the jobs in one job queue: the threshold jobs first, then the flag jobs, then the analytics table update.
 
 A configuration has 4 predictors, or 5 for the total of a disaggregated data element. Add the jobs of each new configuration to the queue. Instead of the jobs, you can use a script that calls `POST /api/predictors/<predictor ID>/run?startDate=…&endDate=…` for each predictor, in the same order.
 
@@ -349,8 +354,9 @@ Hints for the conversion:
 ## Known limitations { #tool-dq-helper-limitations }
 
 - Only monthly and quarterly data sets are supported. Other period types, for example weekly or yearly, are disabled in the form.
-- **Stored values can go out of date.** Late or edited data change the thresholds of the next 12 months (8 quarters), and the consistency flags of the next 12 months (4 quarters). The flags job recalculates only its own window. Outlier and consistency flags of older periods can disagree with the current data and thresholds. If those figures matter, run the predictor groups again for the older periods. When a run gives no value any more, DHIS2 marks the stored value as deleted, and analytics ignores it.
-- **Zeros.** The tool does not need stored zeros, and it does not need zeros in analytics. The flag data elements never store zeros, and no metric depends on them. You do not need to change any zero setting for the tool. A reported 0 in the source data element counts as not reported, because by default DHIS2 does not store it.
+- **Stored values can go out of date.** Late or edited data change the thresholds of the next 12 months (8 quarters), and the consistency flags of the next 12 months (4 quarters). The flags job recalculates only its own window. Outlier and consistency flags of older periods can disagree with the current data and thresholds. If those figures matter, run the predictor groups again for the older periods: after correcting data of one year, run that year and the next. When a run gives no value any more, DHIS2 marks the stored value as deleted, and analytics ignores it.
+- **Moved or closed facilities.** The predictors write and delete values only for org units at the chosen level. If a facility moves to another level, its stored thresholds and flags stay and keep counting in the totals above it. Delete them, or run the predictors before the move. After moving org units, run the analytics tables for all years once: a run for the last years only keeps the old hierarchy in older years, and periods that reach into them, such as financial years, then mix the old and the new hierarchy.
+- **Zeros.** The tool does not need stored zeros, and it does not need zeros in analytics. The flag data elements never store zeros, and no metric depends on them. You do not need to change any zero setting for the tool. A reported 0 in the source data element counts as not reported, because by default DHIS2 does not store it. Zeros that were stored earlier, for example imported or entered before the setting changed, stay in the database. The predictor flags count them as reported, while completeness does not count them.
 
     A country can choose to store zeros for a source data element (`zeroIsSignificant` in the data element) and to include them in analytics (the system setting **Include zero data values in analytics tables**). This changes the metrics:
 
@@ -358,7 +364,9 @@ Hints for the conversion:
     - The value counts (completeness, and **Values that are outliers (%)** without **Reported (total)**) count a reported 0 only if the system setting is also on.
 
 - Data sets with an attribute combination (for example implementing partners, or nationality) store values for each attribute option. The predictors calculate thresholds and flags for each attribute option. Expected reports exist only where the category options are assigned to the organisation unit, so completeness can be above 100 % where data are entered for an option that is not assigned. The indicators give correct values by attribute option, as a dimension or as a filter, and in total. The preview shows a warning for such data sets.
-- Completeness counts every value of the data element, but uses the expected reports of the chosen data set only. If the data element is also collected through another data set, completeness can be higher than 100 %.
+- Completeness counts every value of the data element, but uses the expected reports of the chosen data set only. If the data element is also collected through another data set, or has values at org units that the data set is not assigned to, completeness can be higher than 100 %. The predictors also calculate thresholds and flags for those org units.
+- **Aggregation levels are not supported.** If the data element has aggregation levels, the predictors add up the values of all org units below the chosen level, but analytics shows the data element from the values stored at each level only. The indicators can then be wrong, or blank above the chosen level. The preview shows a warning for such data elements.
+- **Rounding.** Thresholds are stored as whole numbers. A value between the calculated and the rounded threshold can change outlier status, and a threshold below 0.5 is stored as nothing, so no value is assessed. Outlier values are stored to 4 significant digits, so for decimal data, such as rainfall, **Outlier values** and **Excluding outliers (%)** are approximate.
 - Completeness without disaggregation, with one disaggregation or with a proxy counts stored values, not facilities. A facility that has more than one value for the same period counts more than once. This happens when a data element without disaggregation also has values in other category option combinations, for example from an earlier category combination. It also happens when values are stored at organisation units above the chosen level. Completeness can then be higher than 100 %. For a data element with disaggregations, choose **Total (all disaggregations combined)** with **Count as complete when any category option combo has a value**: it counts each facility once. For a data element without disaggregation, move or delete the values in the other category option combinations first.
 - The tool refuses a proxy disaggregation that is not a valid combination of the categories of the data element. Such combinations are left behind when the categories of a category combination change. Choose another disaggregation, or repair the category combination first.
 - The indicators work with the Doris analytics database. The Doris problem of version 1.1 ([DHIS2-21793](https://dhis2.atlassian.net/browse/DHIS2-21793)) does not apply, because the indicators no longer use `subExpression()`.

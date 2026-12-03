@@ -336,6 +336,27 @@ describe('buildPendingImport', () => {
         expect(indicator.description).toContain('counts more than once')
     })
 
+    it('warns about data elements with aggregation levels', async () => {
+        const plain = makeApi()
+        const { api } = fakeApi({
+            onGet: (resource, params) =>
+                resource === `dataElements/${DE_ID}` &&
+                params?.fields === 'aggregationLevels'
+                    ? { aggregationLevels: [1, 2, 3, 4] }
+                    : plain.api.get(resource, params),
+        })
+        const warnings: string[] = []
+        await buildPendingImport(api, baseRequest, (message) =>
+            warnings.push(message)
+        )
+        expect(warnings.join(' ')).toContain('aggregation levels (1, 2, 3, 4)')
+        const quiet: string[] = []
+        await buildPendingImport(plain.api, baseRequest, (message) =>
+            quiet.push(message)
+        )
+        expect(quiet.join(' ')).not.toContain('aggregation levels')
+    })
+
     it('warns about data sets with an attribute combination', async () => {
         const plain = makeApi()
         const { api } = fakeApi({

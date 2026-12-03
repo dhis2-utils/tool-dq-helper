@@ -518,6 +518,22 @@ export const buildPendingImport = async (
         )
     }
 
+    // Analytics shows a data element with aggregation levels from the
+    // values stored at each level only; the predictors add up all values
+    // below the configured level. The indicators then mix the two.
+    const [sourceDeId] = request.deSourceId.split('.')
+    const { aggregationLevels } = await api.get<{
+        aggregationLevels?: number[]
+    }>(`dataElements/${sourceDeId}`, { fields: 'aggregationLevels' })
+    if (aggregationLevels?.length) {
+        onWarning(
+            i18n.t(
+                'The data element has aggregation levels ({{levels}}). The tool does not support them: the predictors add up the values of all org units below the chosen level, but analytics shows the data element from the values stored at each level. The indicators can then be wrong, or blank above the chosen level.',
+                { levels: aggregationLevels.join(', '), nsSeparator: '-:-' }
+            )
+        )
+    }
+
     const inTypeId = await percentIndicatorTypeId(api, onWarning)
     const inTypeNumberId = await numberIndicatorTypeId(api, onWarning)
     const cocId = await defaultCocId(api, onWarning)
