@@ -351,7 +351,9 @@ def check_flag_indicators(api, results, seeded, tag):
         text = ind["numerator"] + " " + ind["denominator"]
         if "subExpression" in text or "[days]" in text or "periodOffset" in text:
             bad.append(f"{ind['name']}: {text[:60]}")
-        if "completeness" in ind["name"] and ind["numerator"] != f"#{{{seeded['de_id']}}}.aggregationType(COUNT)":
+        if "completeness" in ind["name"] and ind["numerator"] != (
+            f"firstNonNull(#{{{seeded['de_id']}}}.aggregationType(COUNT), 0)"
+        ):
             bad.append(f"completeness: {ind['numerator']}")
         if "values that are outliers" in ind["name"] and not (
             ind["numerator"].startswith("firstNonNull(#{")
