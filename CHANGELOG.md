@@ -10,13 +10,15 @@ All notable changes to this project will be documented in this file.
 - Schedule the flags job after the thresholds job, before analytics.
 - Past periods have no flags until you run the threshold group and then the
   flags group for them, one year at a time, outside working hours.
-- **DHIS2 2.43.** In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors (a predictor
-  group, a scheduler job, or a list of predictors) stops after the first
-  predictor that writes values: the later ones fail with `could not
-initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
+- **DHIS2 2.43.** In DHIS2 2.43.0 to at least 2.43.3, a run of several
+  predictors (a predictor group, a scheduler job, or a list of predictors)
+  stops after the first predictor that writes values: the later ones fail
+  with
+  `could not initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   while the job ends as completed. 2.41 and 2.42 are not affected. On 2.43,
   schedule one predictor per job in a queue; the user docs explain this and
-  how to check a job. [Jira issue to be added]
+  how to check a job.
+  [DHIS2-22657](https://dhis2.atlassian.net/browse/DHIS2-22657).
 
 ### Added
 
@@ -50,7 +52,7 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   elements are not in any data set and never store zeros.
 - Two predictor jobs before analytics: the thresholds group (relative start
   -365 days), then the new flags group **DQ - Data quality predictors
-  (flags)** (relative start -92 days, -183 days for quarterly data sets).
+  (flags)** (relative start -92 days, -183 days if any data set is quarterly).
 - Values in the period type of the data set differ from 1.1.0: consistency
   has no history check (new facilities count as not consistent), outliers
   (%) and excluding outliers (%) include values without a threshold, and the

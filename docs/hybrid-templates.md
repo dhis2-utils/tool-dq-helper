@@ -11,12 +11,12 @@ this design replaces.
 
 ## History, in short
 
-| Version | Layout                                                                                       | Problem                                                                                                                                                                                                        |
-| ------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| < 1.0   | Up to 8 predictors and 8 data elements per data element, chained, stored flags               | `organisationUnitDescendants: SELECTED` writes nothing on 2.43.0–2.43.2.1 (DHIS2-21966, fixed for the next 2.43 patch); outlier generator compared against a missing threshold as 0; many intermediate objects |
-| 1.0     | "Hybrid": 1 threshold predictor; the metrics are `subExpression()` indicators                | A subexpression is evaluated per facility per _query_ period: correct only in the data set's own period type                                                                                                   |
-| 1.1     | As 1.0, plus a `[days]` period guard (blank in longer periods) and COUNT completeness        | DQ reviews are quarterly and annual; blank is not good enough                                                                                                                                                  |
-| 1.2     | **v1.5**: the 1.1 threshold, plus stored per-facility flags that the indicators count or sum | Stored values can go out of date outside the job window (see "Limits")                                                                                                                                         |
+| Version | Layout                                                                                       | Problem                                                                                                                                                                                          |
+| ------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| < 1.0   | Up to 8 predictors and 8 data elements per data element, chained, stored flags               | `organisationUnitDescendants: SELECTED` writes nothing on 2.43.0–2.43.2.1 (DHIS2-21966, fixed in 2.43.3); outlier generator compared against a missing threshold as 0; many intermediate objects |
+| 1.0     | "Hybrid": 1 threshold predictor; the metrics are `subExpression()` indicators                | A subexpression is evaluated per facility per _query_ period: correct only in the data set's own period type                                                                                     |
+| 1.1     | As 1.0, plus a `[days]` period guard (blank in longer periods) and COUNT completeness        | DQ reviews are quarterly and annual; blank is not good enough                                                                                                                                    |
+| 1.2     | **v1.5**: the 1.1 threshold, plus stored per-facility flags that the indicators count or sum | Stored values can go out of date outside the job window (see "Limits")                                                                                                                           |
 
 The decision record is `dq-config-v15.md` and `decisions-2026-11-26.md`
 (round 5) in the project folder, outside this repository.
@@ -124,11 +124,21 @@ miss facility-months where only other cells were filled.
 
 ## Scheduling
 
-- Thresholds job: nightly, relative start -365 days.
+- Thresholds job: nightly, relative start -365 days (the last 11 to 12
+  complete months).
 - Flags job (outliers, all, any, reported): nightly after the thresholds job,
-  relative start -92 days (-183 for quarterly data sets).
+  relative start -92 days (the last 2 to 3 complete months: a job runs only
+  periods that start on or after today + relative start and end by today).
+  One flags group serves all configurations, so use -183 days (the last
+  complete quarter) if any configured data set is quarterly.
 - Both before analytics: one scheduler queue, or the flags job scheduled after
   the thresholds job.
+- Two jobs of the same type with the same cron are refused (E7000) on every
+  version (`validateUniqueCronTrigger`, 2.41.11–2.43.3). In a queue only the
+  first job keeps its cron. The next job runs only if the previous one did
+  not fail, so a failed job stops the rest of the queue, analytics included.
+- Predictors write only within the org unit subtree of the job user, so that
+  user must have the top of the hierarchy as data capture org unit.
 - Backfill (docs only, no app action): run the threshold group, then the flags
   group, year by year, off-hours. A one-off 6-year threshold run took a
   national server (about 13,000 facilities) down.
@@ -176,14 +186,15 @@ outlier configuration.
   element can be configured again. `POST /api/maintenance/dataPruning/dataElements/<UID>`
   deletes its values and change log; then the data element can be deleted
   (tested on 2.43.2.1).
-- **Multi-predictor runs on 2.43.0–2.43.2.1:** a group run, or a scheduler
-  job by group or predictor list, stops after the first predictor that writes
-  values; the later ones fail with `could not initialize proxy
-[org.hisp.dhis.expression.Expression#…] - no Session`, and the job ends
-  COMPLETED. Not on 2.41.11 or 2.42.7.1. Probable cause: `session.clear()` in
-  `HibernateDataEntryStore.upsertValues` (DHIS2-19679). Single-predictor runs
-  work, so the docs tell 2.43 users to schedule one predictor per job. No UI
-  change (maintainer decision). [Jira issue to be added]
+- **Multi-predictor runs on 2.43 (2.43.0 to at least 2.43.3):** a group
+  run, or a scheduler job by group or predictor list, stops after the first
+  predictor that writes values; the later ones fail with `could not
+initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
+  and the job ends COMPLETED. Not on 2.41.11 or 2.42.7.1. Cause:
+  `session.clear()` in `HibernateDataEntryStore.upsertValues`, still in
+  2.43.3 (DHIS2-22657, open). Single-predictor runs work, so the docs tell
+  2.43 users to schedule one predictor per job. No UI change (maintainer
+  decision).
 - **Attribute option combos:** predictors run per option, so outliers are
   assessed per option. Values are correct per option (dimension and filter)
   and in total.
@@ -202,7 +213,7 @@ outlier configuration.
 
 - Unit tests: templates, configure, Update (1.0.x, 1.1.0, any, proxy), deletion
   gates with the shared flag, `zeroIsSignificant` on every predictor output.
-- 30 November 2026, agent-dqv15 (blank 2.43.2.1), synthetic data: 8 facilities
+- 30 November 2026, a blank 2.43.2.1 test instance, synthetic data: 8 facilities
   in 2 districts, 34 months and 15 quarters, with gaps, a new facility, a
   facility that stopped, a flat series and spikes. Configurations created
   through the UI: monthly no disaggregation, monthly any disaggregation,

@@ -19,7 +19,7 @@ Version 1.2.0 was tested on DHIS2 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL
 
 ### Known issue on DHIS2 2.43
 
-In DHIS2 2.43.0 to 2.43.2.1, a run of several predictors stops after the first predictor that writes values. The later predictors fail with `could not initialize proxy … no Session`, but the job still ends as completed. DHIS2 2.41 and 2.42 are not affected. [Jira issue to be added]
+In DHIS2 v43 (2.43.0 to at least 2.43.3), a run of several predictors stops after the first predictor that writes values. The later predictors fail with `could not initialize proxy … no Session`, but the job still ends as completed. DHIS2 2.41 and 2.42 are not affected. See [DHIS2-22657](https://dhis2.atlassian.net/browse/DHIS2-22657).
 
 - Schedule one predictor in each **Predictor** job, in a job queue (thresholds first, then flags, then analytics), or run the predictors one at a time with `POST /api/predictors/<id>/run`.
 - Check a job with `GET /api/jobConfigurations/<id>/progress`: there must be no items with status `ERROR`.
