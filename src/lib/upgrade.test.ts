@@ -55,14 +55,28 @@ const BASE: BaseConfig = {
 
 const makeApi = (
     combo = 'default',
-    complOverride?: Partial<PlaceholderConfig>
+    complOverride?: Partial<PlaceholderConfig>,
+    // Key of another configuration of the same data element (DE.COC),
+    // stored before this one
+    otherKey?: string
 ) => {
     const compl = { ...completenessConfig(), ...complOverride }
     let uidCalls = 0
+    const other = (config: PlaceholderConfig) =>
+        otherKey ? [{ [otherKey]: { ...config, '§DE_SOURCE§': otherKey } }] : []
     const store = {
-        outliers: [{ [DE]: outlierConfig() }],
-        consistency: [{ [DE]: consistencyConfig() }],
-        completeness: [{ [compl['§DE_SOURCE§'] as string]: compl }],
+        outliers: [...other(outlierConfig()), { [DE]: outlierConfig() }],
+        consistency: [
+            ...other(consistencyConfig()),
+            { [DE]: consistencyConfig() },
+        ],
+        completeness: [
+            ...other({
+                ...completenessConfig(),
+                '§IN_COMPL_V2§': 'ComplCoc001',
+            }),
+            { [compl['§DE_SOURCE§'] as string]: compl },
+        ],
     }
     return fakeApi({
         onGet: (resource, params) => {
@@ -293,6 +307,27 @@ describe('updateExpressions', () => {
         expect(byId.Compl000001.numerator).toBe(
             `firstNonNull(#{${proxy}}.aggregationType(COUNT), 0)`
         )
+    })
+
+    it('updates the completeness entry of this configuration only', async () => {
+        const operand = `${DE}.Coc00000001`
+        const fake = makeApi('Age and sex', undefined, operand)
+        await updateExpressions(fake.api, DE, BASE)
+        const entries = defined(
+            fake
+                .find('put', 'dataStore/dqConfig')
+                .find((call) => call.id === 'completeness'),
+            'completeness PUT'
+        ).data as Record<string, PlaceholderConfig>[]
+        const byKey = Object.assign({}, ...entries) as Record<
+            string,
+            PlaceholderConfig
+        >
+        expect(byKey[DE]['§EXPR_VERSION§']).toBe('3')
+        expect(byKey[operand]['§EXPR_VERSION§']).toBeUndefined()
+        const byId = Object.fromEntries(posted(fake).map((i) => [i.id, i]))
+        expect(byId.Compl000001).toBeDefined()
+        expect(byId.ComplCoc001).toBeUndefined()
     })
 
     it('records the version and the edit time from the server', async () => {

@@ -9,7 +9,7 @@ import {
     templateHybridOutlier,
 } from './templates'
 import type { FakeApi, RecordedCall } from './testUtils'
-import { fakeApi } from './testUtils'
+import { defined, fakeApi } from './testUtils'
 import type {
     BaseConfig,
     MetadataBundle,
@@ -681,5 +681,95 @@ describe('removedNames', () => {
         const other = removedNames({ ...long, id: 'AbcDe000002' })
         expect(other.name).not.toBe(names.name)
         expect(other.shortName).not.toBe(names.shortName)
+    })
+})
+
+// The total and one disaggregation of the same data element are two
+// configurations: removing one must leave the other's completeness entry.
+describe('deleteConfiguration (two configurations of one data element)', () => {
+    const OPERAND = `${DE_SOURCE}.Coc00000001`
+    const entry = (key: string, indicator: string) => ({
+        [key]: { '§NAME§': 'Foo', '§IN_COMPL_V2§': indicator },
+    })
+    const makeTwoConfigApi = (): FakeApi => {
+        const stores: Record<string, unknown> = {
+            outliers: [
+                entry(OPERAND, 'OutInCoc001'),
+                entry(DE_SOURCE, 'OutInTot001'),
+            ],
+            consistency: [],
+            // The operand entry first, so a match by base ID finds it first
+            completeness: [
+                entry(OPERAND, 'ComplCoc001'),
+                entry(DE_SOURCE, 'ComplTot001'),
+            ],
+        }
+        return fakeApi({
+            onGet: (resource) => {
+                const key = resource.replace('dataStore/dqConfig/', '')
+                if (key in stores) {
+                    return stores[key]
+                }
+                if (resource.includes('Groups/')) {
+                    return { dataElements: [], indicators: [], predictors: [] }
+                }
+                throw new Error(`Unexpected GET ${resource}`)
+            },
+        })
+    }
+    const completenessPut = (fake: FakeApi) =>
+        defined(
+            fake
+                .find('put', 'dataStore/dqConfig')
+                .find((call) => call.id === 'completeness'),
+            'completeness PUT'
+        ).data as Record<string, PlaceholderConfig>[]
+
+    it('keeps the completeness entry of the disaggregation when the total is removed', async () => {
+        const fake = makeTwoConfigApi()
+        await deleteConfiguration(fake.api, {
+            baseConfig,
+            deId: DE_SOURCE,
+            deName: 'Foo',
+            alsoDeleteMetadata: false,
+        })
+        expect(completenessPut(fake)).toEqual([entry(OPERAND, 'ComplCoc001')])
+    })
+
+    it('keeps the completeness entry of the total when the disaggregation is removed', async () => {
+        const fake = makeTwoConfigApi()
+        await deleteConfiguration(fake.api, {
+            baseConfig,
+            deId: OPERAND,
+            deName: 'Foo',
+            alsoDeleteMetadata: false,
+        })
+        expect(completenessPut(fake)).toEqual([entry(DE_SOURCE, 'ComplTot001')])
+    })
+
+    it('still removes a completeness entry stored under an operand ID of the same configuration', async () => {
+        // Proxy completeness from earlier versions: stored under the proxy
+        // operand, while the outlier entry uses the bare data element ID
+        const fake = fakeApi({
+            onGet: (resource) => {
+                const key = resource.replace('dataStore/dqConfig/', '')
+                const stores: Record<string, unknown> = {
+                    outliers: [entry(DE_SOURCE, 'OutInTot001')],
+                    consistency: [],
+                    completeness: [entry(OPERAND, 'ComplPrx001')],
+                }
+                if (key in stores) {
+                    return stores[key]
+                }
+                return { dataElements: [], indicators: [], predictors: [] }
+            },
+        })
+        await deleteConfiguration(fake.api, {
+            baseConfig,
+            deId: DE_SOURCE,
+            deName: 'Foo',
+            alsoDeleteMetadata: false,
+        })
+        expect(completenessPut(fake)).toEqual([])
     })
 })

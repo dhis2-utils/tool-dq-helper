@@ -120,6 +120,9 @@ const updateThresholdV2 = async (
 
     config[valueKey] = newK
     config['§THRESHOLD_DESC§'] = generator.description
+    // Keep the stored generator in step with the predictor (still with the
+    // §DE_SOURCE§ token, as configure stores it)
+    config['§GEN_THRESHOLD§'] = generator.expression
     await stampEditedAt(api, config, predictorId)
 }
 

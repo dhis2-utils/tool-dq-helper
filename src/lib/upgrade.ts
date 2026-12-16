@@ -12,6 +12,7 @@ import type { D2Api } from './api'
 import { generateUids, shareMetadata } from './configure'
 import { recordEdit } from './edits'
 import { addToGroup } from './importer'
+import { completenessKeyFor } from './overview'
 import type {
     CompletenessForm,
     OutlierVariant,
@@ -302,10 +303,11 @@ const loadContext = async (
     ])
     const outlier = locate(outliers, (key) => key === deId)
     const cons = locate(consistency, (key) => key === deId)
-    const compl = locate(
-        completeness,
-        (key) => key === deId || key.split('.')[0] === deId.split('.')[0]
-    )
+    const complKey = completenessKeyFor(completeness, deId, [
+        outliers,
+        consistency,
+    ])
+    const compl = locate(completeness, (key) => key === complKey)
     // 1.0.x configurations are monthly; the outlier configuration records
     // the period type from 1.1.0.
     const profile = outlier ? profileOf(outlier.config, MONTHLY) : MONTHLY

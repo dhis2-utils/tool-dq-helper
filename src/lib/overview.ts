@@ -26,6 +26,37 @@ export interface OverviewData {
     ouLevelNames: Record<string, string>
 }
 
+/**
+ * Key of the completeness entry that belongs to the configuration `deId`.
+ *
+ * The exact key comes first. Otherwise, a key with the same base data
+ * element ID is used, because a card can be normalised to the bare data
+ * element ID while its completeness entry is stored under an operand ID
+ * (`deId.cocId`), and the other way round. A key that is itself the key of
+ * another configuration (an outlier or consistency entry) is never used:
+ * the total and a single disaggregation of one data element are two
+ * configurations.
+ */
+export const completenessKeyFor = (
+    completeness: StoreEntry[],
+    deId: string,
+    otherStores: StoreEntry[][]
+): string | undefined => {
+    const keys = completeness.map((entry) => Object.keys(entry)[0])
+    if (keys.includes(deId)) {
+        return deId
+    }
+    const otherConfigKeys = new Set(
+        otherStores.flatMap((store) =>
+            store.map((entry) => Object.keys(entry)[0])
+        )
+    )
+    const base = deId.split('.')[0]
+    return keys.find(
+        (key) => key.split('.')[0] === base && !otherConfigKeys.has(key)
+    )
+}
+
 const getOuLevelMap = async (api: D2Api): Promise<Record<string, string>> => {
     const data = await api.get<{
         organisationUnitLevels: {

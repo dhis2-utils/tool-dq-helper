@@ -14,6 +14,7 @@ import {
     labelForPlaceholder,
     templateToRegex,
 } from './labels'
+import { completenessKeyFor } from './overview'
 import { updateObjects } from './threshold'
 import type {
     BaseConfig,
@@ -913,20 +914,22 @@ export const deleteConfiguration = async (
         api.get<StoreEntry[]>('dataStore/dqConfig/completeness'),
     ])
 
-    const deIdBase = deId.split('.')[0]
+    // Completeness: the exact key, or an entry with the same base data
+    // element ID that belongs to no other configuration (see
+    // completenessKeyFor).
+    const completenessKey = completenessKeyFor(completeness, deId, [
+        outliers,
+        consistency,
+    ])
 
     const entries: FoundEntries = {
         outlierEntry: outliers.find((item) => Object.keys(item)[0] === deId),
         consistencyEntry: consistency.find(
             (item) => Object.keys(item)[0] === deId
         ),
-        // Completeness — dual match: overview cards are normalised to the
-        // bare DE id, so a bare deId must still match entries stored under
-        // an operand id (deId.cocId) and vice versa.
-        completenessEntry: completeness.find((item) => {
-            const key = Object.keys(item)[0]
-            return key === deId || key.split('.')[0] === deIdBase
-        }),
+        completenessEntry: completeness.find(
+            (item) => Object.keys(item)[0] === completenessKey
+        ),
     }
 
     // --- Metadata-deletion safety gates ---
@@ -945,10 +948,9 @@ export const deleteConfiguration = async (
     const newConsistency = consistency.filter(
         (item) => Object.keys(item)[0] !== deId
     )
-    const newCompleteness = completeness.filter((item) => {
-        const key = Object.keys(item)[0]
-        return !(key === deId || key.split('.')[0] === deIdBase)
-    })
+    const newCompleteness = completeness.filter(
+        (item) => Object.keys(item)[0] !== completenessKey
+    )
 
     await api.put('dataStore/dqConfig', 'outliers', newOutliers)
     await api.put('dataStore/dqConfig', 'consistency', newConsistency)

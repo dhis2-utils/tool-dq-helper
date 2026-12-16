@@ -83,7 +83,7 @@ const percentIndicatorTypeId = async (
     if (indicatorTypes.length === 0) {
         throw new Error(
             i18n.t(
-                'No indicator type with factor 100 found. The percentage indicators need one (for example "Per cent"). Create it in the Maintenance app and try again.'
+                'No indicator type with factor 100 found. The percentage indicators need one (for example "Per cent"). Create it in the Maintenance app or, in DHIS2 v43, the Metadata Management app, and try again.'
             )
         )
     }
@@ -117,7 +117,7 @@ const numberIndicatorTypeId = async (
     if (indicatorTypes.length === 0) {
         throw new Error(
             i18n.t(
-                'No indicator type with factor 1 found. The outlier values indicator needs one (for example "Number"). Create it in the Maintenance app and try again.'
+                'No indicator type with factor 1 found. The outlier values indicator needs one (for example "Number"). Create it in the Maintenance app or, in DHIS2 v43, the Metadata Management app, and try again.'
             )
         )
     }
