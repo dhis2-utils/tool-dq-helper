@@ -16,10 +16,11 @@ The suite follows the end-to-end contract in [reference-tool-conventions TESTING
 7. Makes the configuration look as version 1.1 left it (no flag objects, expression version 2), checks that the card offers **Update configuration**, runs the update and checks the objects and expressions again.
 8. Removes the configuration with its metadata, and checks that the metadata and the data store entry are gone. After steps 6 and 7 this also checks that the safety checks accept the tool's own edits.
 9. Repeats steps 4, 5 and 8 for the quarterly data element.
+10. Deletes what it created, undoes the app's initialisation if the run did it, and uninstalls the app.
 
-The suite does not run predictors or analytics; the values are checked separately (see `docs/hybrid-templates.md`, "Validation trail"). 10. Deletes what it created, undoes the app's initialisation if the run did it, and uninstalls the app.
+The suite does not run predictors or analytics; the values are checked separately (see `docs/developer/hybrid-templates.md`, "Validation trail").
 
-The suite records what it creates in the data store, at `e2e-state/tool-dq-helper`, before it creates it. The next run deletes anything an interrupted run left behind.
+The suite records what it creates in the data store, at `e2e-state/tool-dq-helper`, before it creates it. It also records there when the run is about to initialise the app. The next run deletes anything an interrupted run left behind, and undoes that initialisation.
 
 ## Get a throwaway instance
 

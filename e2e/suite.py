@@ -2,9 +2,10 @@
 
 Contract: reference-tool-conventions TESTING.md, version 1. Started by
 run.sh, which checks the environment. Installs the app zip, seeds a data
-element and a data set, drives the app through initialise, configure,
-preview, import, edit threshold and remove, checks every step against the
-server, cleans up and uninstalls the app.
+element in each of three data sets (monthly, quarterly and weekly), drives
+the app through initialise, configure, preview, import, edit threshold,
+update and remove, checks every step against the server, cleans up and
+uninstalls the app.
 """
 
 import json
@@ -64,7 +65,8 @@ class Api:
     def store_put(self, namespace, key, value):
         exists = self.session.get(f"{self.base}/api/dataStore/{namespace}/{key}")
         method = self.session.put if exists.status_code == 200 else self.session.post
-        method(f"{self.base}/api/dataStore/{namespace}/{key}", json=value)
+        response = method(f"{self.base}/api/dataStore/{namespace}/{key}", json=value)
+        response.raise_for_status()
 
     def store_delete(self, namespace, key=None):
         path = f"dataStore/{namespace}" + (f"/{key}" if key else "")
@@ -104,14 +106,26 @@ class State:
     def __init__(self, api):
         self.api = api
         self.objects = []
+        self.undo_init = False
+
+    def save(self):
+        record = {"objects": self.objects, "undo_init": self.undo_init}
+        self.api.store_put(STATE_NAMESPACE, REPO, record)
 
     def remember(self, kind, uid):
         self.objects.append({"kind": kind, "id": uid})
-        self.api.store_put(STATE_NAMESPACE, REPO, {"objects": self.objects})
+        self.save()
+
+    def remember_undo_init(self):
+        """The app was not initialised before this run: undo its
+        initialisation at the end, or in the next run after a crash."""
+        self.undo_init = True
+        self.save()
 
     def forget(self):
         self.api.store_delete(STATE_NAMESPACE, REPO)
         self.objects = []
+        self.undo_init = False
 
 
 def delete_objects(api, objects):
@@ -146,6 +160,8 @@ def clean_leftovers(api):
     remove_store_entries(api, data_elements)
     delete_generated(api, PREFIX)
     delete_objects(api, objects)
+    if record.get("undo_init"):
+        undo_app_setup(api, None)
     api.store_delete(STATE_NAMESPACE, REPO)
 
 
@@ -394,12 +410,27 @@ def downgrade_to_1_1(api, seeded):
                         del config[k]
                     config["§EXPR_VERSION§"] = "2"
         api.store_put(DQ_STORE, key, entries)
+        check_downgraded(api, key, seeded["de_id"])
     for kind in ("predictors", "dataElements"):
         api.session.post(
             f"{api.base}/api/metadata",
             params={"importStrategy": "DELETE"},
             json={kind: flag_ids[kind]},
         ).raise_for_status()
+
+
+def check_downgraded(api, key, de_id):
+    """Read the data store entry back: version 2 and no flag keys."""
+    for entry in api.store_get(DQ_STORE, key) or []:
+        for config in entry.values():
+            if config.get("§DE_SOURCE§", "").split(".")[0] != de_id:
+                continue
+            flags = [k for k in config if k.endswith(V3_SUFFIX)]
+            version = config.get("§EXPR_VERSION§")
+            if version != "2" or flags:
+                raise RuntimeError(
+                    f"downgrade of {key} not stored: version {version}, flag keys {flags}"
+                )
 
 
 def check_threshold_edit(api, results, seeded, value):
@@ -510,7 +541,7 @@ def drive_app(api, results, env, seeded, app_key, shots):
             page.screenshot(path=os.path.join(shots, "after-remove.png"))
             check_removed(api, results, monthly, "")
 
-            # Weekly and quarterly: configure, check the windows, remove.
+            # Quarterly: configure, check the windows, remove.
             for other in others:
                 tag = other["period_type"].lower() + "-"
                 configure(app, results, other, level_label, tag)
@@ -546,6 +577,7 @@ def undo_app_setup(api, base_before):
         ("predictorGroupThreshold", "predictorGroups"),
         ("predictorGroupAnalysis", "predictorGroups"),
         ("predictorGroupConsistency", "predictorGroups"),
+        ("predictorGroupFlags", "predictorGroups"),
         ("indicatorGroup", "indicatorGroups"),
         ("dataElementGroup", "dataElementGroups"),
         ("userGroup", "userGroups"),
@@ -553,6 +585,30 @@ def undo_app_setup(api, base_before):
         if base.get(key):
             api.delete(f"{kind}/{base[key]}")
     api.store_delete(DQ_STORE)
+
+
+def best_effort(label, action, *args):
+    """Run one cleanup step; report a failure without hiding earlier errors."""
+    try:
+        action(*args)
+    except Exception as error:
+        print(f"cleanup step '{label}' failed: {type(error).__name__}: {error}", file=sys.stderr)
+
+
+def cleanup(api, state, info, seeded=None):
+    """Delete what this run created, undo its initialisation, uninstall."""
+    if seeded:
+        all_sets = [*seeded["sets"], seeded["unsupported"]]
+        de_ids = [one["de_id"] for one in all_sets]
+        best_effort("data store entries", remove_store_entries, api, de_ids)
+        for one in all_sets:
+            best_effort("generated metadata", delete_generated, api, one["de_name"])
+    best_effort("seeded objects", delete_objects, api, state.objects)
+    if state.undo_init:
+        best_effort("app initialisation", undo_app_setup, api, None)
+    best_effort("run record", state.forget)
+    if info.get("app_key"):
+        best_effort("uninstall", api.delete, f"apps/{info['app_key']}")
 
 
 def write_results(env, results, info, started, error=None):
@@ -584,41 +640,54 @@ def main():
     started = time.time()
     api = Api(env["url"], env["user"], env["password"])
     results = Results()
-    info = {"app_version": manifest(env["zip"]).get("version", "")}
+    info = {}
     shots = os.path.join(env["results"], "screenshots")
     os.makedirs(shots, exist_ok=True)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     state = State(api)
     stage = "setup"
-    base_before = None
+    owns_record = False
     try:
+        info["app_version"] = manifest(env["zip"]).get("version", "")
         info["server_version"] = api.get("system/info")["version"]
         stage = "cleanup of earlier runs"
         clean_leftovers(api)
-        base_before = init_state_snapshot(api)
+        # from here on the run record belongs to this run, so cleanup may delete it
+        owns_record = True
+        if init_state_snapshot(api) is None:
+            state.remember_undo_init()
         stage = "install"
         info["app_key"] = install(api, env["zip"], os.environ.get("APP_KEY"))
         stage = "seeding"
         seeded = seed(api, state, run_id)
     except Exception as error:
         traceback.print_exc()
+        # before clean_leftovers has finished, the record may describe an earlier
+        # crashed run: keep it for the next run to clean up
+        if owns_record:
+            cleanup(api, state, info)
+        elif info.get("app_key"):
+            best_effort("uninstall", api.delete, f"apps/{info['app_key']}")
         write_results(env, results, info, started, error=f"{stage}: {error}")
         return 2
 
+    error = None
     try:
         drive_app(api, results, env, seeded, info["app_key"], shots)
+    except Exception as exc:
+        traceback.print_exc()
+        error = f"browser: {exc}"
     finally:
-        all_sets = [*seeded["sets"], seeded["unsupported"]]
-        remove_store_entries(api, [one["de_id"] for one in all_sets])
-        for one in all_sets:
-            delete_generated(api, one["de_name"])
-        delete_objects(api, state.objects)
-        state.forget()
-        undo_app_setup(api, base_before)
-        api.delete(f"apps/{info['app_key']}")
-        write_results(env, results, info, started)
+        cleanup(api, state, info, seeded)
+        write_results(env, results, info, started, error=error)
+    if error:
+        return 2
     return 0 if results.counts()["failed"] == 0 else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)

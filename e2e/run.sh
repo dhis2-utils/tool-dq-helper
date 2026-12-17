@@ -20,6 +20,11 @@ if [ ! -d "$RESULTS_DIR" ]; then
     exit 2
 fi
 
+# Make both paths absolute: the suite runs from the e2e folder.
+RESULTS_DIR=$(cd "$RESULTS_DIR" && pwd) || exit 2
+APP_ZIP="$(cd "$(dirname "$APP_ZIP")" && pwd)/$(basename "$APP_ZIP")"
+export RESULTS_DIR APP_ZIP
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 2
 python3 suite.py 2>&1 | tee "$RESULTS_DIR/suite.log"
