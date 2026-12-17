@@ -314,37 +314,32 @@ const OutlierFields = ({
  * What the configuration stores and which jobs it needs. Shown with the
  * preview, so it is read before the import.
  */
-const StoredFlagsNotice = ({ periodType }: { periodType: string }) => {
-    const profile = periodProfile(periodType)
-    return (
-        <NoticeBox title={i18n.t('Predictor jobs needed')}>
-            <p>
-                {i18n.t(
-                    'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.',
-                    // The text contains ": ", which i18next reads as a namespace separator
-                    { nsSeparator: '-:-' }
-                )}
-            </p>
-            <p>
-                {i18n.t(
-                    'Schedule two predictor jobs that run every night before analytics: first the threshold group ({{- thresholdGroup}}, relative start -365 days), then the flag group ({{- flagsGroup}}, relative start -{{days}} days).',
-                    {
-                        thresholdGroup:
-                            'DQ - Data quality predictors (thresholds)',
-                        flagsGroup: 'DQ - Data quality predictors (flags)',
-                        days: profile?.flagsJobDays ?? 92,
-                        nsSeparator: '-:-',
-                    }
-                )}
-            </p>
-            <p>
-                {i18n.t(
-                    'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run both groups for past periods, one year at a time, outside working hours.'
-                )}
-            </p>
-        </NoticeBox>
-    )
-}
+const StoredFlagsNotice = () => (
+    <NoticeBox title={i18n.t('Predictor jobs needed')}>
+        <p>
+            {i18n.t(
+                'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.',
+                // The text contains ": ", which i18next reads as a namespace separator
+                { nsSeparator: '-:-' }
+            )}
+        </p>
+        <p>
+            {i18n.t(
+                'Schedule two predictor jobs that run every night before analytics: first the threshold group ({{- thresholdGroup}}, relative start -365 days), then the flag group ({{- flagsGroup}}, relative start -92 days, or -183 days if any configured data set is quarterly).',
+                {
+                    thresholdGroup: 'DQ - Data quality predictors (thresholds)',
+                    flagsGroup: 'DQ - Data quality predictors (flags)',
+                    nsSeparator: '-:-',
+                }
+            )}
+        </p>
+        <p>
+            {i18n.t(
+                'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run both groups for past periods, one year at a time, outside working hours.'
+            )}
+        </p>
+    </NoticeBox>
+)
 
 const PreviewPanel = ({
     pending,
@@ -362,12 +357,7 @@ const PreviewPanel = ({
         <div ref={panelRef} className={styles.section}>
             <Panel>
                 <h3>{i18n.t('Preview')}</h3>
-                <StoredFlagsNotice
-                    periodType={
-                        (pending.outlier.config['§PERIOD_TYPE§'] as string) ||
-                        'Monthly'
-                    }
-                />
+                <StoredFlagsNotice />
                 <PreviewSection pending={pending} />
                 <div className={styles.actions}>
                     <Button

@@ -87,7 +87,7 @@ export const InstructionsPage = () => (
             </li>
             <li>
                 {i18n.t(
-                    'The flag group, DQ - Data quality predictors (flags), with relative start -92 days (-183 days for quarterly data sets)'
+                    'The flag group, DQ - Data quality predictors (flags), with relative start -92 days (-183 days if any configured data set is quarterly)'
                 )}
             </li>
         </ol>

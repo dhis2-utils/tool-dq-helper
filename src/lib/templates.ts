@@ -485,8 +485,10 @@ export interface PeriodProfile {
     /** Periods a facility must have reported in to count as consistent. */
     consistencyWindow: number
     /**
-     * Suggested relative start of the flags job, in days: it must cover
-     * the last complete period (3 months, or 6 months for quarterly data).
+     * Relative start of the flags job, in days, that covers the last
+     * complete period of this period type. One flags job serves every
+     * configuration, so the docs and the app advise -183 if any configured
+     * data set is quarterly.
      */
     flagsJobDays: number
     /** Values of the period text placeholders. */

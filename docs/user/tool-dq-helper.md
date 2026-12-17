@@ -177,7 +177,7 @@ How you schedule the predictors depends on the DHIS2 version.
 
 1. Open the **Scheduler** app.
 2. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (thresholds)**. Set the relative start to -365 days and the relative end to 0.
-3. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (flags)**. Set the relative start to -92 days, or -183 days if you have quarterly data sets.
+3. Add a job of type **Predictor** for the predictor group **DQ - Data quality predictors (flags)**. Set the relative start to -92 days, or -183 days if any configured data set is quarterly.
 4. Give the two jobs different schedules. DHIS2 does not accept a second **Predictor** job with the same schedule (error E7000).
 5. Run the jobs every night in this order: thresholds, then flags, then the analytics table update. Put them in one job queue, or schedule each job after the previous one has finished.
 
@@ -191,7 +191,7 @@ Until DHIS2-22657 is fixed, run one predictor in each job. A job with one predic
 
 1. Open the **Scheduler** app.
 2. For each predictor in the group **DQ - Data quality predictors (thresholds)**, add a job of type **Predictor** with only that predictor. Set the relative start to -365 days and the relative end to 0.
-3. For each predictor in the group **DQ - Data quality predictors (flags)**, add a job of type **Predictor** with only that predictor. Set the relative start to -92 days, or -183 days for quarterly data sets.
+3. For each predictor in the group **DQ - Data quality predictors (flags)**, add a job of type **Predictor** with only that predictor. Set the relative start to -92 days, or -183 days if any configured data set is quarterly.
 4. Give each job a different schedule. DHIS2 does not accept a second **Predictor** job with the same schedule (error E7000).
 5. Put all the jobs in one job queue: the threshold jobs first, then the flag jobs, then the analytics table update. The queue runs at the schedule of its first job.
 
