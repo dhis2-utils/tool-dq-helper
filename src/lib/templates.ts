@@ -453,7 +453,7 @@ export const templateOutlier = (): MetadataBundle => {
 // layout: one threshold predictor, every metric a subExpression indicator.
 // Version 1.2 ("v1.5", EXPR_VERSION 3) stores per-facility flags with
 // predictors again and lets the indicators count or sum them, so every
-// metric adds up correctly in quarters and years (docs/hybrid-templates.md).
+// metric adds up correctly in quarters and years (docs/developer/hybrid-templates.md).
 //
 // The indicator, threshold data element and threshold predictor keep their
 // V2 placeholder keys (§..._V2§), so updated configurations keep their UIDs
@@ -501,7 +501,7 @@ const PROFILES: Record<PeriodKind, PeriodProfile> = {
         thresholdSamples: 12,
         minSamples: 6,
         consistencyWindow: 12,
-        flagsJobDays: 92,
+        flagsJobDays: 122,
         text: {
             '§PERIOD§': 'month',
             '§PERIOD_ADVERB§': 'monthly',
@@ -558,8 +558,7 @@ export const EXPR_VERSION = '3'
 /**
  * Settings shared by the flag predictors. DESCENDANTS: equivalent to
  * SELECTED when the level is the data-registration level, and SELECTED
- * predictors generate nothing on 2.43 (DHIS2-21966,
- * docs/bugs/01-predictor-selected-no-predictions).
+ * predictors generate nothing on 2.43.0 to 2.43.2 (DHIS2-21966).
  */
 const flagPredictor = (
     periodType: string,

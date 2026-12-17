@@ -257,6 +257,11 @@ const UpdateExpressionsModal = ({
                     'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run the threshold predictor group and then the flag predictor group for past periods, one year at a time, outside working hours. Some values in the period type of the data set change; see the user guide.'
                 )}
             </p>
+            <p>
+                {i18n.t(
+                    'Until you fill in past periods, completeness of a total with "Count as complete when any category option combo has a value" shows 0 %.'
+                )}
+            </p>
         </ModalContent>
         <ModalActions>
             <ButtonStrip end>

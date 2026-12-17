@@ -1,6 +1,7 @@
 // "Add new" tab: select a data set, data element, (disaggregation),
 // org unit level and outlier threshold; preview the generated metadata;
 // import it.
+import { useConfig } from '@dhis2/app-runtime'
 import i18n from '@dhis2/d2-i18n'
 import {
     Button,
@@ -314,32 +315,50 @@ const OutlierFields = ({
  * What the configuration stores and which jobs it needs. Shown with the
  * preview, so it is read before the import.
  */
-const StoredFlagsNotice = () => (
-    <NoticeBox title={i18n.t('Predictor jobs needed')}>
-        <p>
-            {i18n.t(
-                'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.',
-                // The text contains ": ", which i18next reads as a namespace separator
-                { nsSeparator: '-:-' }
+const StoredFlagsNotice = () => {
+    const { serverVersion } = useConfig()
+    // DHIS2-22657: on 2.43 a run of several predictors stops after the first
+    const isV43 = serverVersion?.minor === 43
+    return (
+        <NoticeBox title={i18n.t('Predictor jobs needed')}>
+            <p>
+                {i18n.t(
+                    'The predictors store an outlier threshold and flags (outlier values, reported, reported in all and in any of the last periods) for each org unit and period. The indicators add up the flags, so they are correct in any period: months, quarters and years.',
+                    // The text contains ": ", which i18next reads as a namespace separator
+                    { nsSeparator: '-:-' }
+                )}
+            </p>
+            <p>
+                {i18n.t(
+                    'Schedule two predictor jobs that run every night before analytics: first the threshold group ({{- thresholdGroup}}, relative start -365 days), then the flag group ({{- flagsGroup}}, relative start -122 days, or -183 days if any configured data set is quarterly).',
+                    {
+                        thresholdGroup:
+                            'DQ - Data quality predictors (thresholds)',
+                        flagsGroup: 'DQ - Data quality predictors (flags)',
+                        nsSeparator: '-:-',
+                    }
+                )}
+            </p>
+            {isV43 && (
+                <p>
+                    {i18n.t(
+                        'On DHIS2 2.43, a predictor group job stops after the first predictor (DHIS2-22657). Create one job for each predictor; see the user guide.'
+                    )}
+                </p>
             )}
-        </p>
-        <p>
-            {i18n.t(
-                'Schedule two predictor jobs that run every night before analytics: first the threshold group ({{- thresholdGroup}}, relative start -365 days), then the flag group ({{- flagsGroup}}, relative start -92 days, or -183 days if any configured data set is quarterly).',
-                {
-                    thresholdGroup: 'DQ - Data quality predictors (thresholds)',
-                    flagsGroup: 'DQ - Data quality predictors (flags)',
-                    nsSeparator: '-:-',
-                }
-            )}
-        </p>
-        <p>
-            {i18n.t(
-                'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run both groups for past periods, one year at a time, outside working hours.'
-            )}
-        </p>
-    </NoticeBox>
-)
+            <p>
+                {i18n.t(
+                    'Flags exist only for periods the predictors have run for. To get values for past quarters and years, run both groups for past periods, one year at a time, outside working hours.'
+                )}
+            </p>
+            <p>
+                {i18n.t(
+                    'Until you fill in past periods, completeness of a total with "Count as complete when any category option combo has a value" shows 0 %.'
+                )}
+            </p>
+        </NoticeBox>
+    )
+}
 
 const PreviewPanel = ({
     pending,
