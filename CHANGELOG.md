@@ -37,6 +37,13 @@ All notable changes to this project will be documented in this file.
 - The preview warns when the data element has aggregation levels. The
   metrics do not support them: the predictors add up all values below the
   chosen level, while analytics shows each level from its own values.
+- On DHIS2 2.43, the notice in the preview and the Instructions tab say to
+  create one job for each predictor, because a predictor group job stops
+  after the first predictor
+  ([DHIS2-22657](https://dhis2.atlassian.net/browse/DHIS2-22657)).
+- The notice in the preview and the **Update configuration** dialog say that
+  completeness of a total with **Count as complete when any category option
+  combo has a value** shows 0 % until you fill in past periods.
 
 ### Changed
 
@@ -52,7 +59,7 @@ All notable changes to this project will be documented in this file.
   elements are not in any data set and never store zeros.
 - Two predictor jobs before analytics: the thresholds group (relative start
   -365 days), then the new flags group **DQ - Data quality predictors
-  (flags)** (relative start -92 days, -183 days if any data set is quarterly).
+  (flags)** (relative start -122 days, -183 days if any data set is quarterly).
 - Values in the period type of the data set differ from 1.1.0: consistency
   has no history check (new facilities count as not consistent), outliers
   (%) and excluding outliers (%) include values without a threshold, and the
@@ -69,7 +76,7 @@ All notable changes to this project will be documented in this file.
   The attribute combination warning describes the new behaviour.
 - User documentation: stored flags, scheduling, filling in past periods,
   differences from 1.1.0, limits, updating 1.x configurations, and adopting
-  the objects of configurations from before 1.0. `docs/hybrid-templates.md`
+  the objects of configurations from before 1.0. `docs/developer/hybrid-templates.md`
   describes the new design.
 - User documentation, limits: no breakdown by the source data element's categories, a
   different schedule for each predictor job on DHIS2 v43, moved or closed
@@ -87,6 +94,14 @@ All notable changes to this project will be documented in this file.
   each value counts once per organisation unit and period. It counts stored
   values, so values in several disaggregations or above the configured level
   count more than once. The user docs explain when this happens.
+- With two configurations of one data element (a disaggregation and the
+  total), removing or updating one no longer removes or rewrites the
+  completeness entry of the other.
+- **Edit** (outlier threshold) now also updates the stored generator text in
+  the data store, so it stays in step with the predictor.
+- The Instructions tab and the notice in the preview give the same window
+  for the flags job as the user docs: one flags job serves every
+  configuration, so -183 days if any configured data set is quarterly.
 
 ### Security
 
@@ -158,10 +173,7 @@ All notable changes to this project will be documented in this file.
   to configurations created from 1.0.1 onwards. To add it to a
   configuration created with 1.0.0, remove and re-create that
   configuration, or add the indicator by hand (its expressions are in
-  `docs/hybrid-templates.md`).
-- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
-  live pivot table on a real database, where the new indicator reproduced
-  the previous values exactly (41 of 41 displayed cells, unchanged totals).
+  `docs/developer/hybrid-templates.md`).
 
 ### Added
 
@@ -177,7 +189,17 @@ All notable changes to this project will be documented in this file.
   are reported as-is rather than multiplied by 100. Preview reports a clear
   error if the instance has none.
 
+### Changed
+
+- Verified on DHIS2 2.40.12, 2.41.10, 2.42.6 and 2.43.1, and against a
+  live pivot table on a real database, where the new indicator reproduced
+  the previous values exactly (41 of 41 displayed cells, unchanged totals).
+
 ## [1.0.0] - 2026-08-17
+
+### Upgrading
+
+- Requires DHIS2 2.41 or later.
 
 ### Added
 
@@ -196,7 +218,7 @@ All notable changes to this project will be documented in this file.
   threshold still needs a predictor job, now a single predictor with no
   ordering constraints. Requires DHIS2 2.40.2+. Configurations created by
   the pre-platform tool keep working and remain viewable, editable and
-  removable. See `docs/hybrid-templates.md`.
+  removable. See `docs/developer/hybrid-templates.md`.
 - **New "outlier values" indicator**, replacing the outlier-values data
   element the pre-platform tool maintained with a predictor: it reports the
   reported value itself whenever it exceeds the threshold and is blank
@@ -212,7 +234,7 @@ All notable changes to this project will be documented in this file.
   Fixes the first reported month always showing as 100% outliers, and
   facilities without 12 months of history dragging aggregated consistency
   to 0%.
-- Requires DHIS2 2.41 or later; tested on 2.41–2.43 (including the 2.42+ global shell).
+- Tested on DHIS2 2.41–2.43 (including the 2.42+ global shell).
 - Build with `pnpm run build`; the installable zip is written to `build/bundle/`.
 - User manual rewritten for the new UI and templates, with screenshots
   captured on DHIS2 2.43.1.

@@ -7,7 +7,7 @@
  *   LIVE_DHIS2=http://localhost:8080 LIVE_AUTH=admin:district \
  *     pnpm run test -- --testPathPattern live
  *
- * Expects the fixture from docs/explorations/subexpression-tests/fixture.py
+ * Expects the fixture from scripts/live-test/fixture.py
  * (data element "XP cases", data set "Test Monthly", data for 2025-06..2026-06).
  */
 import * as http from 'node:http'

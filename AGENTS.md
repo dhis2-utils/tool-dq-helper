@@ -13,7 +13,7 @@ New configurations use the **stored-flag ("v1.5") templates**
 (threshold, value if outlier, reported in all / any of the last N periods)
 and 5 indicators that count or sum the flags; 5/5/5 for the total of a
 disaggregated data element (adds a "reported" flag). No `subExpression()`,
-no period guard. Read `docs/hybrid-templates.md` before touching
+no period guard. Read `docs/developer/hybrid-templates.md` before touching
 `src/lib/templates.ts`: `isNotNull(#{THR})` in the outlier generator,
 `firstNonNull`, `DESCENDANTS`, explicit `zeroIsSignificant: false` on every
 predictor output (unit-tested) and the factor-1 indicator type are
@@ -79,7 +79,8 @@ src/
 ## Tests and docs
 
 - Unit tests sit next to the code (`src/**/*.test.ts`); `live.test.ts` runs
-  only with `LIVE_DHIS2` and `LIVE_AUTH` set.
+  only with `LIVE_DHIS2` and `LIVE_AUTH` set, on an instance seeded with
+  `scripts/live-test/fixture.py`.
 - `e2e/run.sh` is the end-to-end suite (reference-tool-conventions
   TESTING.md, contract 1), Python + Playwright, driving the built app.
   `e2e/dq_ui.py` is the shared browser driver; `e2e/capture_screenshots.py`
@@ -93,14 +94,15 @@ src/
 ## DHIS2 compatibility
 
 - `minDHIS2Version: 2.41` (d2.config.js). The e2e suite runs on the last
-  three majors. 1.2.0 was tested on 2.41.11, 2.42.7.1 and 2.43.2.1
-  (PostgreSQL) and on 2.42.7.1 and 2.43.2.1 with Doris.
+  three majors. 1.2.0 was tested on 2.41.11, 2.42.7.1 and 2.43.3
+  (PostgreSQL) and on 2.43.3 with Doris.
 - DHIS2 2.43.0 to at least 2.43.3: multi-predictor runs stop after the
   first predictor that writes values ("no Session"; job ends COMPLETED),
   DHIS2-22657 (open; `session.clear()` in
   `HibernateDataEntryStore.upsertValues`). v41 and v42 are not affected.
-  The docs tell users to schedule one predictor per job on 2.43; no UI
-  change (maintainer decision). DHIS2-21966 (SELECTED) is fixed in 2.43.3
+  The docs tell users to schedule one predictor per job on 2.43; the app
+  adds one sentence on 2.43 only (`serverVersion.minor === 43`) to the
+  scheduling notice and the Instructions tab. DHIS2-21966 (SELECTED) is fixed in 2.43.3
   (dhis2-core #26267); the tool uses `DESCENDANTS` anyway.
 - The app manages these named objects (find-or-create at initialisation):
   user group "DQ - DQ Config Admin", data element group

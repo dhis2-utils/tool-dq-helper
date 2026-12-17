@@ -1,7 +1,7 @@
 {
     "name": "tool-dq-helper",
     "version": "1.2.0",
-    "description": "Tool to configure data quality metrics metadata in DHIS2",
+    "description": "Configures the DHIS2 metadata for data quality metrics: outliers, consistency, and completeness.",
     "license": "BSD-3-Clause",
     "private": true,
     "packageManager": "pnpm@10.13.1",

@@ -1,4 +1,11 @@
-"""Create base metadata + data on the blank agent-subexpr instance.
+"""Create the fixture for the live unit test (src/lib/live.test.ts).
+
+Run it once against a blank throwaway instance:
+
+    DHIS2_URL=http://localhost:8080 DHIS2_USER=... DHIS2_PASS=... \
+        python3 scripts/live-test/fixture.py
+
+Creates base metadata and data values.
 
 Also imports the *reference* predictor-based DQ config (verbatim expressions
 from the app's templates.ts, SD=2, OU level 3 = Facility) so candidate

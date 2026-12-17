@@ -18,9 +18,6 @@ this design replaces.
 | 1.1     | As 1.0, plus a `[days]` period guard (blank in longer periods) and COUNT completeness        | DQ reviews are quarterly and annual; blank is not good enough                                                                                                                                    |
 | 1.2     | **v1.5**: the 1.1 threshold, plus stored per-facility flags that the indicators count or sum | Stored values can go out of date outside the job window (see "Limits")                                                                                                                           |
 
-The decision record is `dq-config-v15.md` and `decisions-2026-11-26.md`
-(round 5) in the project folder, outside this repository.
-
 ## Principles
 
 1. Store a value only where analytics cannot count it. Completeness of a
@@ -81,7 +78,7 @@ when the completeness indicator stays.
 
 | Period type | Threshold samples (minimum) | Consistency window | Flags job relative start |
 | ----------- | --------------------------- | ------------------ | ------------------------ |
-| Monthly     | 12 (6)                      | 12                 | -92 days                 |
+| Monthly     | 12 (6)                      | 12                 | -122 days                |
 | Quarterly   | 8 (4)                       | 4                  | -183 days                |
 
 Wording that depends on the period type is in text placeholders (`§PERIOD§`,
@@ -127,7 +124,7 @@ miss facility-months where only other cells were filled.
 - Thresholds job: nightly, relative start -365 days (the last 11 to 12
   complete months).
 - Flags job (outliers, all, any, reported): nightly after the thresholds job,
-  relative start -92 days (the last 2 to 3 complete months: a job runs only
+  relative start -122 days (the last 3 to 4 complete months: a job runs only
   periods that start on or after today + relative start and end by today).
   One flags group serves all configurations, so use -183 days (the last
   complete quarter) if any configured data set is quarterly.
@@ -137,8 +134,11 @@ miss facility-months where only other cells were filled.
   version (`validateUniqueCronTrigger`, 2.41.11–2.43.3). In a queue only the
   first job keeps its cron. The next job runs only if the previous one did
   not fail, so a failed job stops the rest of the queue, analytics included.
-- Predictors write only within the org unit subtree of the job user, so that
-  user must have the top of the hierarchy as data capture org unit.
+- Scheduled jobs write for all org units (a Predictor job runs as the
+  system user, with no org unit limit). Predictors run by a person (the Run
+  button, `POST /api/predictors/{id}/run`, `POST /api/predictorGroups/{id}/run`)
+  write only within that user's data capture org units, so backfill needs a
+  user assigned at the top of the hierarchy.
 - Backfill (docs only, no app action): run the threshold group, then the flags
   group, year by year, off-hours. A one-off 6-year threshold run took a
   national server (about 13,000 facilities) down.
@@ -193,8 +193,8 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   and the job ends COMPLETED. Not on 2.41.11 or 2.42.7.1. Cause:
   `session.clear()` in `HibernateDataEntryStore.upsertValues`, still in
   2.43.3 (DHIS2-22657, open). Single-predictor runs work, so the docs tell
-  2.43 users to schedule one predictor per job. No UI change (maintainer
-  decision).
+  2.43 users to schedule one predictor per job. On 2.43 the app adds one
+  sentence to the scheduling notice and the Instructions tab.
 - **Attribute option combos:** predictors run per option, so outliers are
   assessed per option. Values are correct per option (dimension and filter)
   and in total.
@@ -223,7 +223,7 @@ initialize proxy [org.hisp.dhis.expression.Expression#…] - no Session`,
   in every facility-period; the five indicators matched in 280 of 280
   comparisons (two months, two quarters, two years; country and district).
 - e2e suite (`e2e/run.sh`) on 2.43.2.1: 30 of 30.
-- Test matrix (30 November 2026, `v15-tests` in the project folder), tool
+- Test matrix (30 November 2026), tool
   1.2.0 on 2.41.11, 2.42.7.1 and 2.43.2.1 with PostgreSQL: values 280/280,
   per attribute option 560/560, zeros in the source (analytics setting off
   and on) 100/100, financial years and six-monthly 200/200, period as filter
