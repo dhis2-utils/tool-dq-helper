@@ -56,7 +56,7 @@ The predictors store values for each facility and period. The indicators add the
 | Reported in any of the last 12 months | 1, if the facility reported in at least one of the previous 12 months (4 quarters) |
 | Reported (total), for a total only    | 1, if the facility reported a value for any disaggregation                         |
 
-These flag data elements store a value only when it is true. They never store a zero (`zeroIsSignificant` is false), and no metric depends on zeros reaching analytics. The data elements are not in any data set. Predictors can write to them without a data set.
+These flag data elements store a value only when it is true. They never store a zero (`zeroIsSignificant` is false), and no metric depends on zeros reaching analytics. The tool does not add the data elements to a data set. Predictors can write to them without a data set. However, we recommend adding them to a data set of their own, one for each period type, that is not used for data entry. Do not add them to the data set of the source data element, because they then appear in its data entry form.
 
 The number of periods depends on the period type of the data set:
 
