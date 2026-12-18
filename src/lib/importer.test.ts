@@ -11,10 +11,11 @@ const baseConfig: BaseConfig = {
     predictorGroupThreshold: 'PdGrpThr001',
     predictorGroupAnalysis: 'PdGrpAna001',
     predictorGroupConsistency: 'PdGrpCon001',
+    predictorGroupFlags: 'PdGrpFlg001',
 }
 
 const THRESHOLD_PD = 'ThrPd000001'
-const ANALYSIS_PD = 'AnaPd000001'
+const FLAG_PD = 'FlagPd00001'
 
 const makePending = (): PendingImport => ({
     outlier: {
@@ -22,14 +23,14 @@ const makePending = (): PendingImport => ({
             dataElements: [{ id: 'OutDe000001', name: 'de' }],
             predictors: [
                 { id: THRESHOLD_PD, name: 'threshold pd' },
-                { id: ANALYSIS_PD, name: 'analysis pd' },
+                { id: FLAG_PD, name: 'flag pd' },
             ],
             indicators: [{ id: 'OutIn000001', name: 'in' }],
         },
         config: {
             '§NAME§': 'Foo',
             '§DE_SOURCE§': 'SrcDe000001',
-            '§PD_THRESHOLD§': THRESHOLD_PD,
+            '§PD_THRESHOLD_V2§': THRESHOLD_PD,
         },
     },
     consistency: {
@@ -91,16 +92,16 @@ describe('runImport', () => {
         expect(results).toHaveLength(16)
     })
 
-    it('splits outlier predictors between threshold and analysis groups', async () => {
+    it('splits predictors between the threshold and flag groups', async () => {
         const fake = makeApi()
         await runImport(fake.api, makePending(), baseConfig)
 
         const thresholdPut = fake
             .find('put', 'predictorGroups')
             .find((call) => call.id === baseConfig.predictorGroupThreshold)
-        const analysisPut = fake
+        const flagPuts = fake
             .find('put', 'predictorGroups')
-            .find((call) => call.id === baseConfig.predictorGroupAnalysis)
+            .filter((call) => call.id === baseConfig.predictorGroupFlags)
 
         expect(
             (
@@ -109,13 +110,23 @@ describe('runImport', () => {
                 }
             ).predictors
         ).toEqual([{ id: THRESHOLD_PD }])
+        // Outlier flags, then the consistency flags
         expect(
-            (
-                defined(analysisPut, 'analysis group PUT').data as {
-                    predictors: { id: string }[]
-                }
-            ).predictors
-        ).toEqual([{ id: ANALYSIS_PD }])
+            flagPuts.map(
+                (call) =>
+                    (call.data as { predictors: { id: string }[] }).predictors
+            )
+        ).toEqual([[{ id: FLAG_PD }], [{ id: 'ConPd000001' }]])
+        // The pre-1.0 groups are not used any more
+        expect(
+            fake
+                .find('put', 'predictorGroups')
+                .some(
+                    (call) =>
+                        call.id === baseConfig.predictorGroupAnalysis ||
+                        call.id === baseConfig.predictorGroupConsistency
+                )
+        ).toBe(false)
     })
 
     it('appends each config to its dataStore array keyed by DE_SOURCE', async () => {

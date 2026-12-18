@@ -8,19 +8,26 @@ monitoring: for a chosen data element it generates and imports the metadata
 for three checks — **outliers**, **consistency** and **completeness** — and
 records what it created in the `dqConfig` dataStore namespace.
 
-New configurations use the **hybrid (V2) templates**: 1 outlier-threshold
-predictor, 1 threshold data element and 5 `subExpression()` indicators per
-data element (7 objects). Read `docs/hybrid-templates.md` before touching
-`src/lib/templates.ts`: the guards, the factor-1 indicator type and the
-`.aggregationType(MAX)` denominator are deliberate.
+New configurations use the **stored-flag ("v1.5") templates**
+(`EXPR_VERSION` 3): per data element 4 predictors and 4 data elements
+(threshold, value if outlier, reported in all / any of the last N periods)
+and 5 indicators that count or sum the flags; 5/5/5 for the total of a
+disaggregated data element (adds a "reported" flag). No `subExpression()`,
+no period guard. Read `docs/developer/hybrid-templates.md` before touching
+`src/lib/templates.ts`: `isNotNull(#{THR})` in the outlier generator,
+`firstNonNull`, `DESCENDANTS`, explicit `zeroIsSignificant: false` on every
+predictor output (unit-tested) and the factor-1 indicator type are
+deliberate. 1.0.x/1.1.0 configurations are updated in place by
+`src/lib/upgrade.ts`.
 
 Migrated in 2026 from a vanilla-JS webpack tool, whose configurations used
 up to 8 predictors and 8 data elements (the "legacy" templates, still in
 `templates.ts`). The app must keep viewing, editing and removing them. The
-dataStore format is shared by both: V2 entries are recognised by placeholder
-keys ending in `_V2`. Don't change existing template text or `§PLACEHOLDER§`
-keys without a migration plan — deletion checks that names and descriptions
-still match the template.
+dataStore format is shared by both: current entries are recognised by
+placeholder keys ending in `_V2` (indicators, threshold); the flag objects
+added in 1.2 use keys ending in `_V3`. Don't change existing template text or
+`§PLACEHOLDER§` keys without a migration plan — deletion checks that names
+and descriptions still match the template.
 
 ## Architecture
 
@@ -39,6 +46,7 @@ src/
     deletion.ts           Config removal + 3 safety checks before metadata deletion
     threshold.ts          Outlier-threshold (k) editing
     overview.ts           Configuration tab data assembly
+    upgrade.ts            Update of 1.0.x/1.1.0 configurations to the current layout
     initialise.ts         First-run setup of groups + dataStore
     labels.ts             Placeholder → label maps
 ```
@@ -71,7 +79,8 @@ src/
 ## Tests and docs
 
 - Unit tests sit next to the code (`src/**/*.test.ts`); `live.test.ts` runs
-  only with `LIVE_DHIS2` and `LIVE_AUTH` set.
+  only with `LIVE_DHIS2` and `LIVE_AUTH` set, on an instance seeded with
+  `scripts/live-test/fixture.py`.
 - `e2e/run.sh` is the end-to-end suite (reference-tool-conventions
   TESTING.md, contract 1), Python + Playwright, driving the built app.
   `e2e/dq_ui.py` is the shared browser driver; `e2e/capture_screenshots.py`
@@ -85,13 +94,24 @@ src/
 ## DHIS2 compatibility
 
 - `minDHIS2Version: 2.41` (d2.config.js). The e2e suite runs on the last
-  three majors. Multi-item `subExpression()` with `periodOffset` needs
-  2.40.2+, so the templates themselves would work on late 2.40 patches.
+  three majors. 1.2.0 was tested on 2.41.11, 2.42.7.1 and 2.43.3
+  (PostgreSQL) and on 2.43.3 with Doris.
+- DHIS2 2.43.0 to at least 2.43.3: multi-predictor runs stop after the
+  first predictor that writes values ("no Session"; job ends COMPLETED),
+  DHIS2-22657 (open; `session.clear()` in
+  `HibernateDataEntryStore.upsertValues`). v41 and v42 are not affected.
+  The docs tell users to schedule one predictor per job on 2.43; the app
+  adds one sentence on 2.43 only (`serverVersion.minor === 43`) to the
+  scheduling notice and the Instructions tab. DHIS2-21966 (SELECTED) is fixed in 2.43.3
+  (dhis2-core #26267); the tool uses `DESCENDANTS` anyway.
 - The app manages these named objects (find-or-create at initialisation):
   user group "DQ - DQ Config Admin", data element group
   "DQ - Data quality data elements", indicator group
-  "DQ - Data quality indicators", and four "DQ - Data quality predictors"
-  groups. Renaming them breaks ownership checks for existing installs.
+  "DQ - Data quality indicators", and five "DQ - Data quality predictors"
+  groups: "(all)", "(thresholds)", "(flags)" (1.2; created by
+  `migrateBaseConfig` on older installs), and "(analysis)" and
+  "(consistency)", which hold pre-1.0 predictors only. Renaming them breaks
+  ownership checks for existing installs.
 
 # Ultracite Code Standards
 

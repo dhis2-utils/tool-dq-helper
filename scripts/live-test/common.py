@@ -1,14 +1,27 @@
-"""Shared helpers + fixture definition for the subExpression exploration.
+"""Shared helpers and fixture definition for the live unit test fixture.
 
-Fixed UIDs so scripts are re-runnable and analytics output is readable.
+Fixed UIDs so the fixture is re-runnable and analytics output is readable.
 Report month T = 202606; stats window W = 202506..202605 (12 months).
+
+Reads the instance and credentials from the environment, with no defaults:
+DHIS2_URL, DHIS2_USER and DHIS2_PASS.
 """
-import json
+import json  # noqa: F401  (used by fixture.py through the star import)
+import os
 import sys
+
 import requests
 
-BASE = "http://dhis2-agent-subexpr:8080"
-AUTH = ("admin", "district")
+
+def _env(name):
+    value = os.environ.get(name)
+    if not value:
+        sys.exit(f"{name} is not set. Set DHIS2_URL, DHIS2_USER and DHIS2_PASS.")
+    return value
+
+
+BASE = _env("DHIS2_URL").rstrip("/")
+AUTH = (_env("DHIS2_USER"), _env("DHIS2_PASS"))
 
 S = requests.Session()
 S.auth = AUTH

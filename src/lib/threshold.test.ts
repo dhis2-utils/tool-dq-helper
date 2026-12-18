@@ -135,6 +135,8 @@ describe('updateOutlierThreshold (V2 hybrid, modified-Z)', () => {
         '§DE_SOURCE§': DE_SOURCE,
         '§VAL_MODZ§': '3.5',
         '§THRESHOLD_DESC§': 'modified-Z 3.5',
+        '§GEN_THRESHOLD§':
+            'if(count(#{§DE_SOURCE§}) >= 6, 3.5 * (median(#{§DE_SOURCE§})), 0)',
         '§DE_THRESHOLD_V2§': THRESHOLD_DE,
         '§PD_THRESHOLD_V2§': THRESHOLD_PD,
         '§IN_OUTLIER_PROP_V2§': OUTLIER_IN,
@@ -219,5 +221,34 @@ describe('updateOutlierThreshold (V2 hybrid, modified-Z)', () => {
         expect(stored['§VAL_MODZ§']).toBe('4.0')
         expect(stored['§THRESHOLD_DESC§']).toBe('modified-Z 4.0')
         expect(stored.editedAt).toBe(SERVER_STAMP)
+    })
+
+    it('stores the new generator, the same as the predictor expression', async () => {
+        const fake = makeV2Api()
+        await updateOutlierThreshold(fake.api, DE_SOURCE, '4.0')
+
+        const predictor = (
+            defined(
+                fake
+                    .find('post', 'metadata')
+                    .find(
+                        (call) =>
+                            (call.data as { predictors?: unknown[] }).predictors
+                    ),
+                'predictor POST'
+            ).data as { predictors: { generator: { expression: string } }[] }
+        ).predictors[0]
+        const stored = (
+            fake.find('put', 'dataStore/dqConfig')[0].data as Record<
+                string,
+                PlaceholderConfig
+            >[]
+        )[0][DE_SOURCE]
+        const generator = stored['§GEN_THRESHOLD§'] as string
+        expect(generator).toContain('4.0 * (median(')
+        expect(generator).not.toContain('3.5')
+        expect(generator.split('§DE_SOURCE§').join(DE_SOURCE)).toBe(
+            predictor.generator.expression
+        )
     })
 })

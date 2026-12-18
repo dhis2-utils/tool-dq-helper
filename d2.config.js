@@ -4,11 +4,11 @@ const config = {
     name: 'tool-dq-helper',
     title: 'Data Quality Configuration Tool',
     description:
-        'Tool for system administrators to configure data quality metrics metadata (outliers, consistency, completeness).',
+        'Configures the DHIS2 metadata for data quality metrics: outliers, consistency, and completeness.',
     minDHIS2Version: '2.41',
 
     author: {
-        name: 'HISP Centre',
+        name: 'HISP Centre - University of Oslo',
         email: 'dev@dhis2.org',
         url: 'https://dhis2.org',
     },

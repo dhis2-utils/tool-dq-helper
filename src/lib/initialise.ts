@@ -53,6 +53,25 @@ const findOrCreateGroup = async (
     return groupId
 }
 
+/**
+ * The predictor group for the flag predictors (outliers, reported,
+ * consistency), added in 1.2. The flags job runs it after the threshold
+ * group. The older "analysis" and "consistency" groups hold the
+ * predictors of configurations from before 1.0 only.
+ */
+const FLAGS_GROUP_NAME = 'DQ - Data quality predictors (flags)'
+
+const findOrCreateFlagsGroup = (
+    api: D2Api,
+    userGroupId: string
+): Promise<string> =>
+    findOrCreateGroup(api, {
+        apiPath: 'predictorGroups',
+        name: FLAGS_GROUP_NAME,
+        shortName: null,
+        sharing: makeSharingForGroup(userGroupId),
+    })
+
 export const initialiseDataStore = async (api: D2Api): Promise<void> => {
     const newBaseConfig: Partial<BaseConfig> = {}
     const me = await api.get<{ id: string }>('me', { fields: 'id' })
@@ -110,7 +129,7 @@ export const initialiseDataStore = async (api: D2Api): Promise<void> => {
         sharing,
     })
 
-    // 4. Predictor groups (4x)
+    // 4. Predictor groups (5x)
     newBaseConfig.predictorGroup = await findOrCreateGroup(api, {
         apiPath: 'predictorGroups',
         name: 'DQ - Data quality predictors (all)',
@@ -136,6 +155,11 @@ export const initialiseDataStore = async (api: D2Api): Promise<void> => {
         sharing,
     })
 
+    newBaseConfig.predictorGroupFlags = await findOrCreateFlagsGroup(
+        api,
+        userGroupId
+    )
+
     await api.post('dataStore/dqConfig/baseConfig', newBaseConfig)
     await api.post('dataStore/dqConfig/outliers', [])
     await api.post('dataStore/dqConfig/consistency', [])
@@ -155,6 +179,15 @@ export const migrateBaseConfig = async (
     if (config.predictorGroupTreshold && !config.predictorGroupThreshold) {
         config.predictorGroupThreshold = config.predictorGroupTreshold
         delete config.predictorGroupTreshold
+        changed = true
+    }
+
+    // The flags group, added in 1.2: find or create it on older installs.
+    if (!config.predictorGroupFlags && config.userGroup) {
+        config.predictorGroupFlags = await findOrCreateFlagsGroup(
+            api,
+            config.userGroup
+        )
         changed = true
     }
 

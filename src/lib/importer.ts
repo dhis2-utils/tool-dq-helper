@@ -30,7 +30,7 @@ interface GroupChange {
     groupId: string
 }
 
-const addToGroup = async (
+export const addToGroup = async (
     api: D2Api,
     change: GroupChange & { members: { id: string }[] }
 ): Promise<ImportReport> => {
@@ -42,7 +42,9 @@ const addToGroup = async (
     const memberField = MEMBER_FIELD[groupKind]
     const existing = group[memberField] || []
     for (const member of members) {
-        existing.push({ id: member.id })
+        if (!existing.some((item) => item.id === member.id)) {
+            existing.push({ id: member.id })
+        }
     }
     group[memberField] = existing
     return api.put<ImportReport>(groupKind, groupId, group)
@@ -67,12 +69,11 @@ export const removeFromGroup = async (
 const splitOutlierPredictors = (
     outlierConfig: PlaceholderConfig,
     predictors: MetadataObject[]
-): { threshold: MetadataObject[]; analysis: MetadataObject[] } => {
-    const result: { threshold: MetadataObject[]; analysis: MetadataObject[] } =
-        {
-            threshold: [],
-            analysis: [],
-        }
+): { threshold: MetadataObject[]; flags: MetadataObject[] } => {
+    const result: { threshold: MetadataObject[]; flags: MetadataObject[] } = {
+        threshold: [],
+        flags: [],
+    }
     for (const predictor of predictors) {
         if (
             outlierConfig['§PD_THRESHOLD§'] === predictor.id ||
@@ -80,7 +81,7 @@ const splitOutlierPredictors = (
         ) {
             result.threshold.push(predictor)
         } else {
-            result.analysis.push(predictor)
+            result.flags.push(predictor)
         }
     }
     return result
@@ -193,11 +194,24 @@ const importCheck = async (
     return results
 }
 
+/** The flags group of the base configuration (1.2 and later). */
+const flagsGroup = (baseConfig: BaseConfig): string => {
+    if (!baseConfig.predictorGroupFlags) {
+        throw new Error(
+            i18n.t(
+                'The flag predictor group is missing. Reload the app and try again.'
+            )
+        )
+    }
+    return baseConfig.predictorGroupFlags
+}
+
 export const runImport = async (
     api: D2Api,
     pending: PendingImport,
     baseConfig: BaseConfig
 ): Promise<ImportResultRow[]> => {
+    const flagsGroupId = flagsGroup(baseConfig)
     const outlierPredictors = splitOutlierPredictors(
         pending.outlier.config,
         pending.outlier.metadata.predictors || []
@@ -233,10 +247,10 @@ export const runImport = async (
                 members: outlierPredictors.threshold,
             },
             {
-                label: i18n.t('Add to analysis predictor group'),
+                label: i18n.t('Add to flag predictor group'),
                 groupKind: 'predictorGroups',
-                groupId: baseConfig.predictorGroupAnalysis,
-                members: outlierPredictors.analysis,
+                groupId: flagsGroupId,
+                members: outlierPredictors.flags,
             },
         ],
     })
@@ -265,17 +279,15 @@ export const runImport = async (
                 members: pending.consistency.metadata.predictors || [],
             },
             {
-                label: i18n.t('Add to consistency predictor group'),
+                label: i18n.t('Add to flag predictor group'),
                 groupKind: 'predictorGroups',
-                groupId: baseConfig.predictorGroupConsistency,
+                groupId: flagsGroupId,
                 members: pending.consistency.metadata.predictors || [],
             },
         ],
     })
 
-    // Completeness may include predictors/data elements (disaggregated
-    // "any value" approach) — but only indicators are added to groups,
-    // matching the original tool's behaviour.
+    // Completeness has only an indicator.
     const completenessResults = await importCheck(api, {
         checkLabel: i18n.t('Completeness'),
         checkImport: pending.completeness,
